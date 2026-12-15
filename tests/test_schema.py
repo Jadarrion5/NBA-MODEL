@@ -131,3 +131,12 @@ def test_check_constraints_reject_bad_values(pg, bad):
     result = run_rolled_back(pg, setup + bad, check=False)
     assert result.returncode != 0
     assert "violates check constraint" in result.stderr
+
+
+def test_added_columns_exist(pg):
+    cols = pg.scalar(
+        "select string_agg(table_name || '.' || column_name, ',' order by 1) from information_schema.columns "
+        "where table_schema = 'public' and column_name in ('model_only_prob', 'push_prob', 'play_prob', 'stl_mean', 'blk_sd')")
+    assert set(cols.split(",")) == {"player_projections.blk_sd", "player_projections.play_prob",
+                                    "player_projections.stl_mean", "projections.model_only_prob",
+                                    "projections.push_prob"}

@@ -28,6 +28,7 @@ PLAYER_INPUTS = [
     "l5_min_avg", "l10_min_avg", "season_min_avg", "l5_start_rate", "l10_start_rate",
     "season_start_rate", "l10_usage", "season_usage", "season_games", "days_since_last",
     "team_games_missed", "changed_team",
+    "l5_min_played", "l10_min_played", "season_min_played", "l10_played_rate",
 ]
 TEAM_INPUTS = ["is_home", "rest_days", "back_to_back", "games_last_7d",
                "l10_pace", "opp_l10_pace", "opp_l10_def_rating", "opp_season_def_rating"]

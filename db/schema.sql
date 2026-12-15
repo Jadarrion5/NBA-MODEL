@@ -271,6 +271,20 @@ create table if not exists plays (
 
 create index if not exists plays_logged_idx on plays (logged_at);
 
+-- Added Dec 16, 2026 (DECISIONS 42, 43). ADD COLUMN IF NOT EXISTS keeps this file safe
+-- to rerun on a database that already has the tables.
+-- model_prob is the probability the EV uses: the model combined with the market.
+alter table projections add column if not exists model_only_prob numeric(6, 5)
+    check (model_only_prob between 0 and 1);           -- the model alone, before combining
+alter table projections add column if not exists push_prob numeric(6, 5)
+    check (push_prob between 0 and 1);                 -- whole-number lines can push
+alter table player_projections add column if not exists play_prob numeric(5, 4)
+    check (play_prob between 0 and 1);                 -- chance he plays tonight
+alter table player_projections add column if not exists stl_mean numeric(6, 2);
+alter table player_projections add column if not exists stl_sd numeric(6, 2);
+alter table player_projections add column if not exists blk_mean numeric(6, 2);
+alter table player_projections add column if not exists blk_sd numeric(6, 2);
+
 -- ---------------------------------------------------------------------------
 -- Row-level security
 -- ---------------------------------------------------------------------------

@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NBA projections</title>
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NBA Model">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d1c24">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6eef0);--sea:light-dark(#bfe3ee,#123441);--card:light-dark(#fff,#132a35);--line:light-dark(#d9dccf,#24404c);--mute:light-dark(#5a6a72,#93a8b0);--brown:light-dark(#a8551b,#e0955a);--acc:light-dark(#d6127e,#ff5fb0);--pos:light-dark(#0b7a43,#4fd18b);--neg:light-dark(#b3261e,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+h1,h2,h3{font-weight:800;line-height:1.1;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.mute{color:var(--mute);font-size:13px}
+.pos{color:var(--pos);font-weight:800}.neg{color:var(--neg)}
+button,select,input{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* sign-in */
+#login{min-height:100dvh;display:grid;place-items:center;padding:24px}
+#login form{width:min(100%,380px);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:grid;gap:12px}
+#login label{font-size:14px;font-weight:600}
+#login input{width:100%;min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:16px}
+.btn{min-height:48px;border-radius:24px;border:0;background:var(--ink);color:var(--bg);font-weight:800;cursor:pointer;padding:0 18px}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);min-height:40px;font-weight:600}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#login-err{color:var(--neg);font-size:14px;min-height:1.2em;margin:0}
+
+/* header */
+header{background:var(--sea);padding:calc(20px + env(safe-area-inset-top)) 0 20px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+header h1{font-size:clamp(28px,6vw,44px)}
+header p{margin:6px 0 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:16px}
+.kpi{background:var(--card);border-radius:12px;padding:12px 14px}
+.kpi b{display:block;font-size:26px;line-height:1.1}
+.kpi span{font-size:13px;color:var(--mute)}
+.banner{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--card);border-left:4px solid var(--acc);font-size:14px}
+
+/* tabs */
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;padding-block:8px;overflow-x:auto}
+nav button{flex:none;font-weight:600;font-size:15px;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+nav button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+section{padding:18px 0 8px}
+section h2{font-size:24px;margin-bottom:4px}
+
+/* cards */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:14px;margin-top:14px}
+.g{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.g h3{font-size:19px;display:flex;justify-content:space-between;gap:8px}
+.g h3 small{font-weight:400;font-size:13px;color:var(--mute);white-space:nowrap}
+.row{display:grid;grid-template-columns:5.2em 1fr 1fr 1fr;gap:6px;padding:7px 0;border-top:1px solid var(--line);font-size:14px;align-items:center}
+.row.hd{color:var(--mute);font-size:12px;border-top:0;padding-bottom:0}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--brown)}
+.tag{display:inline-block;margin-top:8px;padding:3px 10px;border-radius:12px;background:var(--acc);color:#fff;font-size:13px;font-weight:600;margin-right:6px}
+.tag.no{background:var(--line);color:var(--mute)}
+.p{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.p.flag{border-color:var(--acc);border-width:2px}
+.p b{font-size:17px}
+.p .big{font-size:24px;font-weight:800;text-align:right}
+.p .l{font-size:13px;color:var(--mute)}
+.p .r{text-align:right}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.ctl select,.ctl label.chk{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:15px}
+.ctl label.chk{display:flex;align-items:center;gap:8px}
+.empty{padding:24px;text-align:center;color:var(--mute);background:var(--card);border-radius:14px;border:1px dashed var(--line);margin-top:14px}
+
+/* tracker table */
+table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--card);border-radius:12px;overflow:hidden}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+th{font-size:12px;color:var(--mute);font-weight:600}
+@media(max-width:640px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 10px;padding-inline-start:8.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+.steps{display:grid;gap:10px;margin-top:14px}
+.st{display:grid;grid-template-columns:44px 1fr;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.st i{font-style:normal;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--sea);font-weight:800}
+.st p{margin:2px 0 0;font-size:15px}
+footer{padding:24px 0 40px}
+</style>
+</head>
+<body>
+
+<div id="login" hidden>
+  <form id="login-form" autocomplete="on">
+    <h1>NBA projections</h1>
+    <p class="mute" style="margin:0">Sign in to see today's numbers.</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="btn" type="submit">Sign in</button>
+    <p id="login-err" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+<header><div class="wrap">
+  <div class="top">
+    <div><h1 id="title">Today's NBA projections</h1><p id="subtitle" class="mute"></p></div>
+    <button class="btn ghost" id="signout" hidden>Sign out</button>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><b id="k-games">0</b><span>games today</span></div>
+    <div class="kpi"><b id="k-plays">0</b><span>flagged props</span></div>
+    <div class="kpi"><b id="k-picks">0</b><span>pick'em picks at 55%+</span></div>
+    <div class="kpi"><b id="k-roi">–</b><span>tracker ROI</span></div>
+  </div>
+  <div id="banner" class="banner" hidden></div>
+</div></header>
+
+<nav><div class="wrap" role="tablist" aria-label="Sections">
+  <button role="tab" aria-selected="true" data-v="props">Props</button>
+  <button role="tab" aria-selected="false" data-v="pickem">Pick'em</button>
+  <button role="tab" aria-selected="false" data-v="games">Games</button>
+  <button role="tab" aria-selected="false" data-v="track">Tracker</button>
+  <button role="tab" aria-selected="false" data-v="how">How it works</button>
+</div></nav>
+
+<section id="v-props"><div class="wrap">
+  <h2>Player props</h2>
+  <p class="mute">Best price per prop on your platforms. Probability is the model combined with the market; EV uses that probability and the listed price. Flagged: EV 3% or more.</p>
+  <div class="ctl">
+    <select id="p-market" aria-label="Market"></select>
+    <select id="p-books" aria-label="Books"><option value="client">Novig, Kalshi, Courtside</option><option value="all">All priced books</option></select>
+    <select id="p-sort" aria-label="Sort"><option value="ev">Best EV</option><option value="prob">Probability</option><option value="name">Player</option></select>
+    <label class="chk"><input type="checkbox" id="p-flag"> Flagged only</label>
+  </div>
+  <div class="grid" id="props"></div>
+</div></section>
+
+<section id="v-pickem" hidden><div class="wrap">
+  <h2>PrizePicks and Underdog</h2>
+  <p class="mute">These apps do not price each pick, so this shows the model's side and its probability at their line. Break-even is about 54.2% for 5 and 6-pick flex and 57.7% for a 2-pick power entry (check the app's current payouts). Flagged: 55% or more.</p>
+  <div class="ctl">
+    <select id="d-book" aria-label="Platform"><option value="">Both</option><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select>
+    <select id="d-market" aria-label="Market"></select>
+    <label class="chk"><input type="checkbox" id="d-flag" checked> 55% or more only</label>
+  </div>
+  <div class="grid" id="pickem"></div>
+</div></section>
+
+<section id="v-games" hidden><div class="wrap">
+  <h2>Spreads, totals and moneylines</h2>
+  <p class="mute">Shown for information. In the 2025-26 backtest the market was more accurate than the model on game lines, so they are not flagged as plays.</p>
+  <div class="grid" id="games"></div>
+</div></section>
+
+<section id="v-track" hidden><div class="wrap">
+  <h2>Tracker</h2>
+  <p class="mute">Every flagged prop with the price at flag time, the closing no-vig probability, closing line value (CLV) and the result. 1 unit each.</p>
+  <div class="kpis" id="t-kpis"></div>
+  <table class="stack"><thead><tr><th>Play</th><th>Date</th><th>Price</th><th>Prob</th><th>EV</th><th>CLV</th><th>Result</th></tr></thead><tbody id="track"></tbody></table>
+</div></section>
+
+<section id="v-how" hidden><div class="wrap">
+  <h2>How the numbers are made</h2>
+  <div class="steps" id="steps"></div>
+</div></section>
+<footer><div class="wrap mute" id="foot"></div></footer>
+</div>
+
+<script src="config.js"></script>
+<script>
+(() => {
+const CFG = window.NBA_CONFIG || {};
+const params = new URLSearchParams(location.search);
+const DEMO = params.has('demo') || !CFG.supabaseUrl;
+const CLIENT = ['novig', 'kalshi', 'courtside'];
+const PRICED = ['novig', 'kalshi', 'courtside', 'pinnacle', 'draftkings', 'fanduel', 'williamhill_us', 'circasports'];
+const DFS = ['prizepicks', 'underdog'];
+const BOOK = {novig:'Novig',kalshi:'Kalshi',courtside:'Courtside',pinnacle:'Pinnacle',draftkings:'DraftKings',fanduel:'FanDuel',williamhill_us:'Caesars',circasports:'Circa',prizepicks:'PrizePicks',underdog:'Underdog'};
+const MKT = {player_points:'Points',player_rebounds:'Rebounds',player_assists:'Assists',player_threes:'Threes',player_points_rebounds_assists:'PRA',player_points_rebounds:'Pts + reb',player_points_assists:'Pts + ast',player_rebounds_assists:'Reb + ast',player_steals:'Steals',player_blocks:'Blocks',player_blocks_steals:'Blk + stl'};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pct = (x, d = 1) => x == null || isNaN(x) ? '–' : (100 * x).toFixed(d) + '%';
+const sgn = (x, d = 1) => x == null || isNaN(x) ? '–' : (x > 0 ? '+' : '') + (100 * x).toFixed(d) + '%';
+const num = (x, d = 1) => x == null || isNaN(x) ? '–' : (+x).toFixed(d);
+const am = dec => { if (!dec || dec <= 1) return '–'; const v = dec >= 2 ? (dec - 1) * 100 : -100 / (dec - 1); return (v > 0 ? '+' : '') + Math.round(v); };
+const line = x => x == null ? '' : (x > 0 ? '+' : '') + (+x);
+let D = null, sb = null;
+
+// ---------- data ----------
+async function loadDemo() {
+  const r = await fetch('demo-data.json', {cache: 'no-store'});
+  if (!r.ok) throw new Error('demo-data.json not found');
+  return r.json();
+}
+async function all(q) {                       // PostgREST returns at most 1000 rows per request
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const {data, error} = await q().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+async function loadLive() {
+  const {data: runs, error} = await sb.from('model_runs').select('*').eq('run_kind', 'live').eq('status', 'ok')
+    .order('finished_at', {ascending: false}).limit(1);
+  if (error) throw error;
+  const run = runs[0];
+  if (!run) return {run: null, teams: [], games: [], players: [], projections: [], player_projections: [], plays: []};
+  const projections = await all(() => sb.from('projections').select('*').eq('run_id', run.run_id));
+  const gids = [...new Set(projections.map(p => p.game_id))];
+  const [games, teams, pp, plays] = await Promise.all([
+    gids.length ? all(() => sb.from('games').select('game_id,game_date,tipoff_utc,home_team_id,away_team_id').in('game_id', gids)) : [],
+    all(() => sb.from('teams').select('team_id,abbreviation,city,name')),
+    all(() => sb.from('player_projections').select('*').eq('run_id', run.run_id)),
+    all(() => sb.from('plays').select('*').order('logged_at', {ascending: false}))]);
+  const pids = [...new Set([...projections, ...pp, ...plays].map(p => p.player_id).filter(Boolean))];
+  const players = [];
+  for (let i = 0; i < pids.length; i += 300)
+    players.push(...await all(() => sb.from('players').select('player_id,full_name').in('player_id', pids.slice(i, i + 300))));
+  const gdate = Object.fromEntries(games.map(g => [g.game_id, g.game_date]));
+  plays.forEach(p => p.game_date = p.game_date || gdate[p.game_id] || (p.logged_at || '').slice(0, 10));
+  return {run, teams, games, players, projections, player_projections: pp, plays};
+}
+
+// ---------- render ----------
+function render() {
+  const T = Object.fromEntries(D.teams.map(t => [t.team_id, t]));
+  const P = Object.fromEntries(D.players.map(p => [p.player_id, p.full_name]));
+  const G = Object.fromEntries(D.games.map(g => [g.game_id, g]));
+  const PP = Object.fromEntries(D.player_projections.map(p => [p.game_id + ':' + p.player_id, p]));
+  const teamOf = (gid, pid) => { const p = PP[gid + ':' + pid]; return p ? T[p.team_id] : null; };
+  const tip = g => g && g.tipoff_utc ? new Date(g.tipoff_utc).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'}) + ' ET' : 'Time TBD';
+  const vs = (gid, pid) => { const g = G[gid], t = teamOf(gid, pid); if (!g || !t) return ''; const opp = t.team_id === g.home_team_id ? T[g.away_team_id] : T[g.home_team_id]; return `${t.abbreviation} ${t.team_id === g.home_team_id ? 'vs' : 'at'} ${opp ? opp.abbreviation : ''}`; };
+
+  const day = D.games.length ? D.games.map(g => g.game_date).sort()[0] : null;
+  $('subtitle').textContent = (day ? new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC'}) : 'No games') +
+    (D.run ? ' · updated ' + new Date(D.run.finished_at).toLocaleString('en-US', {hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric', timeZone: 'America/New_York'}) + ' ET' : '');
+  if (D.sample) { $('banner').hidden = false; $('banner').textContent = D.sample; }
+
+  // ----- props
+  const props = D.projections.filter(p => p.market.startsWith('player_') && !DFS.includes(p.bookmaker));
+  const markets = [...new Set(props.map(p => p.market))].sort((a, b) => (MKT[a] || a).localeCompare(MKT[b] || b));
+  $('p-market').innerHTML = '<option value="">All markets</option>' + markets.map(m => `<option value="${m}">${esc(MKT[m] || m)}</option>`).join('');
+  function drawProps() {
+    const books = $('p-books').value === 'client' ? CLIENT : PRICED, mk = $('p-market').value, onlyFlag = $('p-flag').checked;
+    const best = {};
+    for (const p of props) {
+      if (!books.includes(p.bookmaker) || (mk && p.market !== mk) || p.ev == null) continue;
+      const k = p.game_id + p.player_id + p.market;
+      if (!best[k] || p.ev > best[k].ev) best[k] = p;
+    }
+    let list = Object.values(best).filter(p => !onlyFlag || p.flagged);
+    const s = $('p-sort').value;
+    list.sort((a, b) => s === 'name' ? (P[a.player_id] || '').localeCompare(P[b.player_id] || '') : s === 'prob' ? b.model_prob - a.model_prob : b.ev - a.ev);
+    $('props').innerHTML = list.length ? list.slice(0, 300).map(p => `<div class="p${p.flagged ? ' flag' : ''}">
+      <b>${esc(P[p.player_id] || p.player_id)}</b><span class="big ${p.ev >= .03 ? 'pos' : ''}">${pct(p.model_prob)}</span>
+      <span class="l">${esc(vs(p.game_id, p.player_id))} · ${esc(MKT[p.market] || p.market)}</span><span class="l r">${esc(p.outcome)} ${num(p.point)}</span>
+      <span>Projection <b>${num(p.model_mean)}</b> · ${esc(BOOK[p.bookmaker] || p.bookmaker)} ${am(p.market_price_decimal)}</span><span class="r ${p.ev >= .03 ? 'pos' : 'mute'}">EV ${sgn(p.ev)}</span>
+      <span class="l">Model alone ${pct(p.model_only_prob)} · market no-vig ${pct(p.novig_prob)} · fair ${am(p.fair_price_decimal)}</span>${p.flagged ? '<span class="tag">Flagged</span>' : '<span></span>'}
+    </div>`).join('') : '<div class="empty">No props match these filters.</div>';
+  }
+  ['p-market', 'p-books', 'p-sort', 'p-flag'].forEach(id => $(id).addEventListener('change', drawProps));
+  drawProps();
+
+  // ----- pick'em
+  const dfs = D.projections.filter(p => DFS.includes(p.bookmaker));
+  const dm = [...new Set(dfs.map(p => p.market))];
+  $('d-market').innerHTML = '<option value="">All markets</option>' + dm.map(m => `<option value="${m}">${esc(MKT[m] || m)}</option>`).join('');
+  function drawPickem() {
+    const bk = $('d-book').value, mk = $('d-market').value, onlyFlag = $('d-flag').checked;
+    const best = {};
+    for (const p of dfs) {
+      if ((bk && p.bookmaker !== bk) || (mk && p.market !== mk)) continue;
+      const k = p.bookmaker + p.game_id + p.player_id + p.market;
+      if (!best[k] || p.model_prob > best[k].model_prob) best[k] = p;
+    }
+    const list = Object.values(best).filter(p => !onlyFlag || p.flagged).sort((a, b) => b.model_prob - a.model_prob);
+    $('pickem').innerHTML = list.length ? list.slice(0, 300).map(p => `<div class="p${p.flagged ? ' flag' : ''}">
+      <b>${esc(P[p.player_id] || p.player_id)}</b><span class="big ${p.model_prob >= .55 ? 'pos' : ''}">${pct(p.model_prob)}</span>
+      <span class="l">${esc(vs(p.game_id, p.player_id))} · ${esc(MKT[p.market] || p.market)}</span><span class="l r">${esc(BOOK[p.bookmaker])}</span>
+      <span><b>${esc(p.outcome)} ${num(p.point)}</b> · projection ${num(p.model_mean)}</span><span class="l r">model alone ${pct(p.model_only_prob)}</span>
+      <div class="bar" style="grid-column:1/-1"><i style="width:${(100 * p.model_prob).toFixed(1)}%"></i></div>
+    </div>`).join('') : '<div class="empty">No picks match these filters.</div>';
+  }
+  ['d-book', 'd-market', 'd-flag'].forEach(id => $(id).addEventListener('change', drawPickem));
+  drawPickem();
+
+  // ----- games (information only)
+  const gl = D.projections.filter(p => ['h2h', 'spreads', 'totals'].includes(p.market));
+  const pickBook = rows => { for (const b of ['pinnacle', ...CLIENT, ...PRICED]) { const r = rows.filter(x => x.bookmaker === b); if (r.length) return r; } return []; };
+  $('games').innerHTML = D.games.slice().sort((a, b) => (a.tipoff_utc || '').localeCompare(b.tipoff_utc || '')).map(g => {
+    const h = T[g.home_team_id] || {}, a = T[g.away_team_id] || {};
+    const homeName = `${h.city} ${h.name}`.replace(/^LA Clippers$/, 'Los Angeles Clippers');
+    const rows = gl.filter(p => p.game_id === g.game_id);
+    const sp = pickBook(rows.filter(p => p.market === 'spreads' && p.outcome === homeName))[0];
+    const tot = pickBook(rows.filter(p => p.market === 'totals' && p.outcome === 'Over'))[0];
+    const ml = pickBook(rows.filter(p => p.market === 'h2h' && p.outcome === homeName))[0];
+    const r = (lab, mk, md, pr) => `<div class="row"><span>${lab}</span><span>${mk}</span><span>${md}</span><span>${pr}</span></div>`;
+    return `<article class="g"><h3>${esc(a.name)} at ${esc(h.name)}<small>${esc(tip(g))}</small></h3>
+      <div class="row hd"><span></span><span>Market</span><span>Model</span><span>Probability</span></div>
+      ${sp ? r('Spread', `${esc(h.abbreviation)} ${line(sp.point)}`, `${esc(h.abbreviation)} ${line(-(+sp.model_mean).toFixed(1))}`, `cover ${pct(sp.model_prob)}`) : ''}
+      ${tot ? r('Total', num(tot.point), num(tot.model_mean), `over ${pct(tot.model_prob)}`) : ''}
+      ${ml ? r('Moneyline', `${esc(h.abbreviation)} ${am(ml.market_price_decimal)}`, `fair ${am(ml.fair_price_decimal)}`, `win ${pct(ml.model_prob)}`) : ''}
+      ${ml ? r('No-vig', `${esc(h.abbreviation)} ${pct(ml.novig_prob)}`, `alone ${pct(ml.model_only_prob)}`, `EV ${sgn(ml.ev)}`) : ''}
+      ${ml ? `<div class="bar"><i style="width:${(100 * ml.model_prob).toFixed(1)}%"></i></div><div class="mute">${esc(h.abbreviation)} wins ${pct(ml.model_prob)} (model with market), ${esc((BOOK[ml.bookmaker] || ''))} prices</div>` : '<div class="mute">No lines yet</div>'}
+      <span class="tag no">Information only</span></article>`;
+  }).join('') || '<div class="empty">No games today.</div>';
+
+  // ----- tracker
+  const settled = D.plays.filter(p => ['hit', 'miss', 'push'].includes(p.result));
+  const units = settled.reduce((s, p) => s + (+p.profit_units || 0), 0);
+  const hits = settled.filter(p => p.result === 'hit').length, miss = settled.filter(p => p.result === 'miss').length, push = settled.length - hits - miss;
+  const clv = D.plays.filter(p => p.clv != null);
+  const roi = settled.length ? units / settled.length : null;
+  $('k-roi').textContent = roi == null ? '–' : sgn(roi);
+  $('t-kpis').innerHTML = [[settled.length, 'settled plays'], [`${hits}-${miss}-${push}`, 'record (W-L-P)'], [(units > 0 ? '+' : '') + units.toFixed(1), 'units'], [sgn(roi), 'ROI'],
+    [clv.length ? sgn(clv.reduce((s, p) => s + +p.clv, 0) / clv.length) : '–', 'average CLV'], [clv.length ? pct(clv.filter(p => +p.clv > 0).length / clv.length, 0) : '–', 'beat the close']]
+    .map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('');
+  const label = p => `${esc(P[p.player_id] || '')} ${esc(p.outcome)} ${num(p.point)} ${esc(MKT[p.market] || p.market)}`;
+  const res = {hit: '<span class="pos">Hit</span>', miss: '<span class="neg">Miss</span>', push: 'Push', void: 'Void', pending: '<span class="mute">Pending</span>'};
+  $('track').innerHTML = D.plays.slice(0, 300).map(p => `<tr><td data-l="Play">${label(p)}<br><span class="mute">${esc(BOOK[p.bookmaker] || p.bookmaker)}</span></td>
+    <td data-l="Date">${esc(p.game_date || '')}</td><td data-l="Price">${am(p.price_taken_decimal)}</td><td data-l="Prob">${pct(p.model_prob)}</td>
+    <td data-l="EV">${sgn(p.ev)}</td><td data-l="CLV" class="${+p.clv > 0 ? 'pos' : ''}">${p.clv == null ? '–' : sgn(p.clv)}</td><td data-l="Result">${res[p.result] || esc(p.result)}</td></tr>`).join('');
+
+  // ----- header numbers
+  $('k-games').textContent = D.games.length;
+  $('k-plays').textContent = new Set(props.filter(p => p.flagged).map(p => p.game_id + p.player_id + p.market)).size;
+  $('k-picks').textContent = new Set(dfs.filter(p => p.flagged).map(p => p.bookmaker + p.game_id + p.player_id + p.market)).size;
+
+  const steps = [
+    ['Collect', 'Stats, injuries, lineups and odds from your platforms and reference books update on a schedule in the cloud.'],
+    ['Project', 'Team ratings, travel, rest and missing players set each game. Each player gets projected minutes and per-minute rates for every stat.'],
+    ['Simulate', '10,000 simulations per game and per player give win, cover, over and hit probabilities.'],
+    ['Combine', 'The model is combined with the market price, weighted by how well each has predicted results. In the backtest this beat the market on props, not on game lines.'],
+    ['Price', 'The margin is removed from each price to get the fair (no-vig) probability, then EV is the combined probability against the price you can get.'],
+    ['Track', 'Every flagged prop is logged with its price, closing line value and result, so you can see whether the edge holds.']];
+  $('steps').innerHTML = steps.map((s, i) => `<div class="st"><i>${i + 1}</i><div><b>${s[0]}</b><p>${s[1]}</p></div></div>`).join('');
+  $('foot').textContent = 'Projections are estimates, not guarantees. Add this page to your home screen from the browser share menu.';
+}
+
+// ---------- tabs ----------
+const tabs = [...document.querySelectorAll('nav button')];
+const views = tabs.map(b => b.dataset.v);
+function show(v) { tabs.forEach(b => b.setAttribute('aria-selected', b.dataset.v === v)); views.forEach(x => $('v-' + x).hidden = x !== v); }
+tabs.forEach(b => b.addEventListener('click', () => { show(b.dataset.v); try { history.replaceState(null, '', location.search + '#' + b.dataset.v); } catch (e) {} }));
+const fromHash = () => { const h = location.hash.slice(1); if (views.includes(h)) show(h); };
+fromHash(); addEventListener('hashchange', fromHash);
+
+// ---------- start ----------
+async function start() {
+  if (DEMO) { D = await loadDemo(); $('app').hidden = false; render(); return; }
+  sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {auth: {persistSession: true, autoRefreshToken: true}});
+  const {data: {session}} = await sb.auth.getSession();
+  if (!session) { $('login').hidden = false; return; }
+  $('signout').hidden = false;
+  D = await loadLive(); $('app').hidden = false; render();
+}
+$('login-form').addEventListener('submit', async e => {
+  e.preventDefault(); $('login-err').textContent = '';
+  const {error} = await sb.auth.signInWithPassword({email: $('email').value.trim(), password: $('password').value});
+  if (error) { $('login-err').textContent = 'Sign-in failed: ' + error.message; return; }
+  $('login').hidden = true; start();
+});
+$('signout').addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
+
+if (DEMO) start().catch(err => { document.body.innerHTML = '<p style="padding:24px">Could not load the sample: ' + esc(err.message) + '</p>'; });
+else {
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
+  s.onload = () => start().catch(err => { $('login').hidden = false; $('login-err').textContent = 'Could not load data: ' + err.message; });
+  s.onerror = () => { $('login').hidden = false; $('login-err').textContent = 'Could not reach the sign-in service. Check the connection and reload.'; };
+  document.head.appendChild(s);
+}
+})();
+</script>
+</body>
+</html>

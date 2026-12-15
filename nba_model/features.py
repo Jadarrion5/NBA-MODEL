@@ -162,6 +162,7 @@ def player_snapshots(games: pd.DataFrame, player_stats: pd.DataFrame) -> pd.Data
     g = games[["game_id", "season", "game_date"]]
     p = player_stats.merge(g, on="game_id", validate="many_to_one").sort_values(["player_id", "game_date"])
     p["usage_x_min"] = p.usage_pct.fillna(0) * p.minutes
+    p["played"] = (p.minutes > 0).astype(float)
 
     grp = p.groupby("player_id")
     sgrp = p.groupby(["player_id", "season"])
@@ -174,13 +175,17 @@ def player_snapshots(games: pd.DataFrame, player_stats: pd.DataFrame) -> pd.Data
 
     sums = {}
     for n in PLAYER_WINDOWS:
-        sums[f"l{n}"] = {c: roll(c, n) for c in ["minutes", "usage_x_min", "started"] + PER36_STATS}
+        sums[f"l{n}"] = {c: roll(c, n) for c in ["minutes", "usage_x_min", "started", "played"] + PER36_STATS}
         sums[f"l{n}"]["games"] = grp.minutes.transform(lambda s: s.rolling(n, min_periods=1).count())
-    sums["season"] = {c: sgrp[c].cumsum() for c in ["minutes", "usage_x_min", "started"] + PER36_STATS}
+    sums["season"] = {c: sgrp[c].cumsum() for c in ["minutes", "usage_x_min", "started", "played"] + PER36_STATS}
     sums["season"]["games"] = sgrp.cumcount() + 1
 
     for w, s in sums.items():
         snap[f"{w}_min_avg"] = s["minutes"] / s["games"]
+        # minutes in the games he actually played: a player back from an injury absence
+        # is not a low-minutes player just because the absence counts as zeros above
+        snap[f"{w}_min_played"] = s["minutes"] / s["played"].where(s["played"] > 0)
+        snap[f"{w}_played_rate"] = s["played"] / s["games"]
         snap[f"{w}_start_rate"] = s["started"] / s["games"]
         snap[f"{w}_usage"] = s["usage_x_min"] / s["minutes"].where(s["minutes"] > 0)
         for c in PER36_STATS:

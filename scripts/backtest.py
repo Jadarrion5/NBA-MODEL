@@ -99,6 +99,11 @@ def main() -> int:
     gm = sim.GameModel().fit(gi[gi.season.isin(config.TRAIN_SEASONS[1:])])
     gb = gi[gi.game_id.isin(bt_games.game_id)].reset_index(drop=True)
     h, a = gm.simulate(gb, n=args.sims, seed=1)
+    mu_h, mu_a = gm.means(gb)
+    pd.DataFrame({"game_id": gb.game_id, "exp_home_pts": mu_h, "exp_away_pts": mu_a,
+                  "margin_sd": np.sqrt(gm.cov[0, 0] + gm.cov[1, 1] - 2 * gm.cov[0, 1]),
+                  "total_sd": np.sqrt(gm.cov[0, 0] + gm.cov[1, 1] + 2 * gm.cov[0, 1])}
+                 ).to_parquet(OUT_DIR / f"game_means_{args.season}.parquet", index=False)
     pos = pd.Series(np.arange(len(gb)), index=gb.game_id)
     log.info("games simulated: %d x %d (%.0fs)", len(gb), args.sims, time.time() - t0)
 
@@ -126,6 +131,12 @@ def main() -> int:
     mm, sm = minutes.MinutesModel().fit(train), stats.StatModel().fit(train)
     full = d[seas == args.season].copy()
     full["cond"] = mm.predict_if_played(full)                   # team scaling on the full roster
+    full["p_play"] = mm.p_play(full)
+    full["min_sd"] = mm.sd(full.cond)
+    pmeans = full[["game_id", "player_id", "team_id", "cond", "min_sd", "p_play"]].copy()
+    for s_ in stats.STATS:
+        pmeans[f"{s_}_mean"] = sm.rate(full, s_) * full.cond
+    pmeans.to_parquet(OUT_DIR / f"player_means_{args.season}.parquet", index=False)
     pl = dec[dec.market.str.startswith("player_")].copy()
     pl = pl.merge(full[["game_id", "player_id"]].assign(_row=np.arange(len(full))),
                   on=["game_id", "player_id"], how="left")
@@ -251,12 +262,15 @@ def main() -> int:
                             "w_model": bl.w_model, "w_market": bl.w_market, "bias": bl.bias})
     weights = pd.DataFrame(weights)
     weights.to_csv(OUT_DIR / f"blend_weights_{args.season}.csv", index=False)
+    c2["model_only_a"] = pm
+    c2["blend_a"] = blend_p
+    c2.drop(columns=["month"]).to_parquet(OUT_DIR / f"projections_v2_{args.season}.parquet", index=False)
     rest = 1 - c2.p_push
     c2["p_a"] = blend_p * rest
     c2["p_b"] = rest - c2.p_a
     out2 = {}
     for name, books in [("client_platforms", B.CLIENT_PRICED), ("all_priced_books", B.PRICED_BOOKS)]:
-        plays = B.pick_plays(c2.drop(columns=["mkt_a", "month"]), books, threshold=0.0)
+        plays = B.pick_plays(c2.drop(columns=["mkt_a", "month", "model_only_a", "blend_a"]), books, threshold=0.0)
         plays = B.add_clv(B.grade(plays, outcome(plays)), close)
         plays["group"] = np.where(plays.market.isin(GAME_MARKETS), plays.market, "props:" + plays.market)
         plays.to_parquet(OUT_DIR / f"plays_v2_{name}_{args.season}.parquet", index=False)

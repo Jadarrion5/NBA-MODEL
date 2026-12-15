@@ -105,6 +105,13 @@ def main() -> int:
                                          f"{plain_pct(r + 1.96 * np.sqrt(r * (1 - r) / n))}"
                                          for r, n in zip(hi.hits / hi.picks, hi.picks)]})
 
+    # summary numbers, computed so the text always matches the tables
+    pb = v2["all_priced_books"]
+    pb = pb[(pb.ev >= B.EV_THRESHOLD) & (pb.result != "void") & pb.group.str.startswith("props")]
+    prop_roi = {g: d.profit.mean() for g, d in pb.groupby("group")}
+    all_roi, all_half = pb.profit.mean(), 1.96 * pb.profit.std(ddof=1) / np.sqrt(len(pb))
+    hi_rate = hi.hits / hi.picks
+
     out = f"""# Backtest report: NBA {s} season
 
 Every number below comes from a walk-forward test on the {s} season, which the
@@ -117,11 +124,13 @@ simulations per game.
 
 - **Player props show a small edge when the model is combined with the market.**
   The combined probability was more accurate than the market price alone for
-  points and PRA, and its prop plays made +2.9% (points) and +6.5% (PRA) per
-  play across the priced books. One season is not enough to rule out luck (the
-  95% ranges below still touch zero), so start with small stakes and track it.
+  points and PRA, and its prop plays made {pct(all_roi)} per play together
+  ({len(pb):,} plays at the best price across the priced books; points
+  {pct(prop_roi.get("props:player_points"))}, PRA {pct(prop_roi.get("props:player_points_rebounds_assists"))} on their own, a split that moves a lot
+  with small model changes). One season is not enough to rule out luck (95%
+  range {pct(all_roi - all_half)} to {pct(all_roi + all_half)}), so start with small stakes and track it.
 - **PrizePicks and Underdog are the clearest result.** When the combined
-  probability was 55% or more, the model's side hit about 56 to 59%, above the
+  probability was 55% or more, the model's side hit {plain_pct(hi_rate.min())} to {plain_pct(hi_rate.max())}, above the
   54.2% break-even of flex entries. Much of this comes from catching their fixed
   line after the sharp books have moved, so it depends on fresh odds data.
 - **Game lines (moneyline, spread, total) show no edge.** The market price is
@@ -136,6 +145,9 @@ simulations per game.
 - Team ratings were refitted every day using only earlier games. Player models
   were trained once on the training seasons and not updated during {s}
   (the live system retrains weekly, so live accuracy should be slightly better).
+- Model changes are chosen and checked on 2024-25 only, never on {s}. The last
+  one: minutes for players back from an absence (missed games had been counted
+  as zero minutes, which projected them about 3 minutes low on 2024-25).
 - Prices: the snapshot around 11:00 ET (or 3 hours before the first tip-off)
   is the price taken. Closing price: the last snapshot before tip-off.
 - A play: expected value of at least {B.EV_THRESHOLD:.0%} at the best price on the
