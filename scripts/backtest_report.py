@@ -84,6 +84,10 @@ def main() -> int:
                          "Model alone": ll.model.map("{:.4f}".format),
                          "Market price (no-vig)": ll.market_price.map("{:.4f}".format),
                          "Model + market": ll.model_plus_market.map("{:.4f}".format)})
+    vm = pd.read_csv(BT / f"model_vs_market_{s}.csv")
+    brier_t = pd.DataFrame({"Market": vm.market.map(NAMES), "Lines": vm.lines,
+                            "Model alone": vm.model_brier.map("{:.4f}".format),
+                            "Market price (no-vig)": vm.market_brier.map("{:.4f}".format)})
     ml = cal[cal.market == "h2h"]
     cal_t = pd.DataFrame({"Model said home wins": ml.bucket.map(lambda b: b.replace("(-0.001", "(0")), "Games": ml.n,
                           "Model average": ml.model_p.map(plain_pct), "Home actually won": ml.actual.map(plain_pct)})
@@ -154,6 +158,10 @@ no-vig probability, from Pinnacle where available.
 
 The model alone is less accurate than the market everywhere. Combined with the
 market, it improves on the market for both prop markets, and does not for game lines.
+
+Brier score, model alone against the market (lower is better):
+
+{md(brier_t)}
 
 Moneyline calibration (model alone): when the model gave the home team a given
 chance, how often the home team won.

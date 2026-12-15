@@ -197,3 +197,19 @@ def test_player_rates_and_absence(league):
     prior = ps2[(ps2.player_id == 10) & ps2.game_id.isin(p.game_id.iloc[:i])].tail(5)
     assert p.loc[i, "l5_min_avg"] == pytest.approx(prior.minutes.mean())
     assert p.loc[i, "l5_pts_per36"] == pytest.approx(36 * prior.pts.sum() / prior.minutes.sum())
+
+
+def test_travel_from_previous_venue():
+    games = pd.DataFrame({
+        "game_id": ["A", "B", "C", "D"], "season": ["2024-25"] * 3 + ["2025-26"],
+        "game_date": pd.to_datetime(["2024-11-01", "2024-11-03", "2024-11-05", "2025-10-25"]).date,
+        "home_team_id": [1, 2, 1, 2], "away_team_id": [2, 1, 2, 1]})
+    arenas = pd.DataFrame({"team_id": [1, 2], "latitude": [40.7506, 34.0431],
+                           "longitude": [-73.9936, -118.2672]})          # New York, Los Angeles
+    t = F._travel(games, arenas).set_index(["game_id", "team_id"])
+    assert t.loc[("A", 1), "travel_km"] == 0 and t.loc[("A", 2), "travel_km"] == 0   # first game
+    assert t.loc[("B", 1), "travel_km"] == pytest.approx(3936, abs=15)               # NY to LA
+    assert t.loc[("B", 2), "travel_km"] == pytest.approx(3936, abs=15)               # flew home from NY
+    assert t.loc[("C", 1), "travel_km"] == pytest.approx(3936, abs=15)               # back to NY
+    assert t.loc[("B", 1), "tz_shift"] == pytest.approx(-2.95, abs=0.01)              # flew west
+    assert t.loc[("D", 1), "travel_km"] == 0                                         # new season resets

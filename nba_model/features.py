@@ -19,6 +19,8 @@ Not included yet:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -63,8 +65,13 @@ def team_snapshots(games: pd.DataFrame, team_stats: pd.DataFrame) -> pd.DataFram
     return snap.rename(columns={"season": "src_season"})
 
 
-def team_features(games: pd.DataFrame, team_stats: pd.DataFrame) -> pd.DataFrame:
-    """One row per (game, team) for every game in `games`, finished or not."""
+def team_features(games: pd.DataFrame, team_stats: pd.DataFrame,
+                  arenas: pd.DataFrame | None = None) -> pd.DataFrame:
+    """One row per (game, team) for every game in `games`, finished or not.
+
+    arenas (team_id, latitude, longitude; see arena_table) adds travel: kilometres
+    from the team's previous game venue and hours of time zone shift (east positive).
+    """
     rows = pd.concat([
         games[["game_id", "season", "game_date", "home_team_id", "away_team_id"]]
         .rename(columns={"home_team_id": "team_id", "away_team_id": "opp_id"}).assign(is_home=True),
@@ -84,10 +91,12 @@ def team_features(games: pd.DataFrame, team_stats: pd.DataFrame) -> pd.DataFrame
 
     # Schedule load: from the schedule itself (all games, played or not, before this date).
     f = f.merge(_schedule_load(games), on=["game_id", "team_id"], how="left")
+    if arenas is not None:
+        f = f.merge(_travel(games, arenas), on=["game_id", "team_id"], how="left")
 
     # Opponent's numbers on the same row.
     opp_cols = [c for c in f.columns if c.startswith(("season_", f"l{TEAM_WINDOW}_"))] + [
-        "rest_days", "back_to_back", "games_last_7d"]
+        "rest_days", "back_to_back", "games_last_7d"] + [c for c in ["travel_km", "tz_shift"] if c in f]
     opp = f[["game_id", "team_id"] + opp_cols].rename(
         columns={"team_id": "opp_id", **{c: f"opp_{c}" for c in opp_cols}})
     f = f.merge(opp, on=["game_id", "opp_id"], how="left")
@@ -108,6 +117,42 @@ def _schedule_load(games: pd.DataFrame) -> pd.DataFrame:
         long.set_index("game_date").groupby("team_id").game_id
         .transform(lambda s: s.rolling("7D", closed="left").count()).fillna(0).values)
     return long[["game_id", "team_id", "rest_days", "back_to_back", "games_last_7d"]]
+
+
+CLIPPERS, LAKERS = 1610612746, 1610612747
+CLIPPERS_MOVED = "2024-25"      # Intuit Dome from 2024-25; before that they shared the Lakers' arena
+
+
+def arena_table(teams: pd.DataFrame) -> pd.DataFrame:
+    """Arena coordinates by team_id from nba_model/arenas.csv (sources in the file)."""
+    from nba_model.odds_api import odds_team_names
+    a = pd.read_csv(Path(__file__).with_name("arenas.csv"))
+    a["team_id"] = a.team.map(odds_team_names(teams))
+    if a.team_id.isna().any():
+        raise ValueError(f"arenas.csv teams not matched: {a[a.team_id.isna()].team.tolist()}")
+    return a[["team_id", "latitude", "longitude"]].astype({"team_id": int})
+
+
+def _travel(games: pd.DataFrame, arenas: pd.DataFrame) -> pd.DataFrame:
+    """Travel into each game from the team's previous game of the season (from the schedule)."""
+    a = arenas.set_index("team_id")
+    g = games[["game_id", "season", "game_date", "home_team_id", "away_team_id"]].copy()
+    host = np.where((g.home_team_id == CLIPPERS) & (g.season < CLIPPERS_MOVED), LAKERS, g.home_team_id)
+    g["lat"], g["lon"] = a.latitude.reindex(host).values, a.longitude.reindex(host).values
+    long = pd.concat([g.rename(columns={"home_team_id": "team_id"}).drop(columns="away_team_id"),
+                      g.rename(columns={"away_team_id": "team_id"}).drop(columns="home_team_id")])
+    long = long.assign(game_date=pd.to_datetime(long.game_date)).sort_values(["team_id", "game_date", "game_id"])
+    grp = long.groupby(["team_id", "season"])
+    plat, plon = grp.lat.shift(1), grp.lon.shift(1)
+    long["travel_km"] = np.nan_to_num(_haversine_km(plat, plon, long.lat, long.lon), nan=0.0).round(1)
+    long["tz_shift"] = ((long.lon - plon) / 15).fillna(0.0).round(2)
+    return long[["game_id", "team_id", "travel_km", "tz_shift"]]
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = (np.radians(np.asarray(x, float)) for x in (lat1, lon1, lat2, lon2))
+    h = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371.0 * np.arcsin(np.sqrt(h))
 
 
 # --- players -----------------------------------------------------------------

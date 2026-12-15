@@ -31,7 +31,8 @@ import pandas as pd
 N_SIMS = 10_000
 
 ADJ_INPUTS = ["rest_diff", "b2b_home", "b2b_away", "g7_home", "g7_away",
-              "miss_usage_home", "miss_usage_away", "miss_min_home", "miss_min_away"]
+              "miss_usage_home", "miss_usage_away", "miss_min_home", "miss_min_away",
+              "travel_home", "travel_away", "tz_home", "tz_away"]
 
 COMBOS = {
     "player_points": ["pts"], "player_rebounds": ["reb"], "player_assists": ["ast"],
@@ -50,15 +51,19 @@ def game_inputs(preds: pd.DataFrame, games: pd.DataFrame, team_feats: pd.DataFra
     """One row per game: rating expectations plus second-stage inputs (home minus away where paired)."""
     g = preds.merge(games[["game_id", "home_team_id", "away_team_id", "home_score", "away_score"]],
                     on="game_id")
-    tf = team_feats[["game_id", "team_id", "rest_days", "back_to_back", "games_last_7d"]]
+    tf = team_feats.reindex(columns=["game_id", "team_id", "rest_days", "back_to_back", "games_last_7d",
+                                     "travel_km", "tz_shift"])
     ms = missing[["game_id", "team_id", "missing_min", "missing_usage_min"]]
     for side in ["home", "away"]:
         part = tf.merge(ms, on=["game_id", "team_id"], how="left").rename(columns={
             "team_id": f"{side}_team_id", "rest_days": f"rest_{side}", "back_to_back": f"b2b_{side}",
             "games_last_7d": f"g7_{side}", "missing_min": f"miss_min_{side}",
+            "travel_km": f"travel_{side}", "tz_shift": f"tz_{side}",
             "missing_usage_min": f"miss_usage_{side}"})
         g = g.merge(part, on=["game_id", f"{side}_team_id"], how="left")
     g["rest_diff"] = g.rest_home.fillna(3).clip(upper=4) - g.rest_away.fillna(3).clip(upper=4)
+    g["travel_home"], g["travel_away"] = g.travel_home / 1000, g.travel_away / 1000   # thousands of km
+    g["tz_home"], g["tz_away"] = g.tz_home.abs(), g.tz_away.abs()                     # hours shifted
     for c in ADJ_INPUTS:
         g[c] = g[c].astype(float).fillna(0.0)
     return g

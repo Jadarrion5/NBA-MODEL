@@ -28,7 +28,8 @@ def main() -> int:
     team_stats = pd.read_parquet(IN_DIR / "team_game_stats.parquet")
     player_stats = pd.read_parquet(IN_DIR / "player_game_stats.parquet")
 
-    tf = features.team_features(games, team_stats)
+    arenas = features.arena_table(pd.read_parquet(IN_DIR / "teams.parquet"))
+    tf = features.team_features(games, team_stats, arenas)
     pf = features.player_features(games, player_stats)
 
     for name, f in (("team", tf), ("player", pf)):
