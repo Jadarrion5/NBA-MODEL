@@ -1,0 +1,16 @@
+# Pinned to the exact versions the pipeline is built and tested against.
+# Loose pins would let a new pandas or LightGBM release quietly change results
+# between the laptop and the cloud runs. Upgrade on purpose, then rerun the tests
+# and the backtest.
+#
+# Python 3.13 (local conda env "nba-model" and GitHub Actions use the same version).
+
+pandas==3.1.2
+numpy==2.5.5
+pyarrow==26.0.1
+lightgbm==4.7.0
+scikit-learn==1.10.0
+nba_api==1.12.0
+requests==2.34.2
+python-dotenv==1.2.4
+pytest==9.2.0

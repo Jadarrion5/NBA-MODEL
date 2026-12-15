@@ -1,0 +1,38 @@
+# developer working notes (not part of the project)
+CLAUDE.md
+KICKOFF_PROMPT.md
+docs/raw/
+docs/client-messages/
+docs/reference/
+docs/BRIEF.md
+docs/DECISIONS.md
+docs/PROGRESS.md
+.claude/
+
+# secrets
+.env
+.env.local
+web/config.local.js
+
+# generated data (rebuilt by the pipeline, never committed)
+data/raw/
+data/cache/
+data/intermediate/
+data/models/
+data/backtest/
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# logs and scratch
+*.log
+.tmp/
+
+# delivery artefacts, built from the repo
+*.zip
+
+# office lock files
+~$*
