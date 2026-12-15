@@ -134,3 +134,16 @@ def test_snapshot_plan():
     xmas = plan[plan.game_date == pd.Timestamp("2025-12-25").date()]
     assert xmas.snapshot_at.iloc[0] == pd.Timestamp("2025-12-25 14:00", tz="UTC")  # 3h before early tip
     assert odds_api.estimate_credits(len(plan), 3) == len(plan) * 30
+
+
+def test_bookmaker_list_billing_and_cache_key():
+    assert odds_api.region_units("us") == 1
+    assert odds_api.region_units("us,us2,us_dfs") == 3
+    assert odds_api.region_units("us,eu", bookmakers=odds_api.DEFAULT_BOOKMAKERS) == 1
+    assert odds_api.region_units(bookmakers=[f"b{i}" for i in range(11)]) == 2
+    params, tag = odds_api._book_params("us", ["kalshi", "fanduel"])
+    assert params == {"bookmakers": "fanduel,kalshi"} and "regions" not in params
+    assert tag == "books-fanduel-kalshi"
+    _, tag_other = odds_api._book_params("us", ["kalshi", "pinnacle"])
+    assert tag != tag_other  # different book lists never share a cache file
+    assert len(odds_api.DEFAULT_BOOKMAKERS) == 10

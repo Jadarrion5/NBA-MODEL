@@ -7,10 +7,11 @@
 -- known (report_at, as_of, snapshot_at). Features and backtests must only read
 -- rows stamped strictly before the game's tip-off or the run's cutoff.
 --
--- Security: row-level security is on for every table. The dashboard uses the
--- read-only anon key and can only SELECT the tables listed at the bottom. The
--- pipeline writes with the service key, which bypasses RLS. Raw odds snapshots
--- are not readable with the anon key.
+-- Security: row-level security is on for every table. The dashboard is password
+-- protected: it signs in through Supabase Auth, and only a signed-in user can
+-- SELECT the tables listed at the bottom. The public anon key alone reads
+-- nothing. The pipeline writes with the service key, which bypasses RLS. Raw
+-- odds snapshots are not readable by the dashboard.
 
 -- ---------------------------------------------------------------------------
 -- Reference data
@@ -288,8 +289,9 @@ alter table player_projections enable row level security;
 alter table projections        enable row level security;
 alter table plays              enable row level security;
 
--- Read-only access for the dashboard (anon key). No insert, update or delete policies
--- exist, so the anon key cannot change anything. odds_snapshots has no policy on purpose.
+-- Read-only access for the signed-in dashboard user. No insert, update or delete
+-- policies exist, so the dashboard cannot change anything. Signed-out visitors
+-- (anon) get no rows. odds_snapshots has no policy on purpose.
 do $$
 declare
     t text;
@@ -301,7 +303,7 @@ begin
     ]
     loop
         execute format('drop policy if exists dashboard_read on %I', t);
-        execute format('create policy dashboard_read on %I for select to anon, authenticated using (true)', t);
+        execute format('create policy dashboard_read on %I for select to authenticated using (true)', t);
     end loop;
 end
 $$;

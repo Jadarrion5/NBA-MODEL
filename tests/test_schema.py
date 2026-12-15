@@ -49,26 +49,32 @@ def test_schema_can_be_rerun(pg):
     pg.psql(file=SCHEMA)  # raises if any statement fails the second time
 
 
-def test_anon_can_read_dashboard_tables(pg):
-    out = run_rolled_back(pg, "set local role anon; select count(*) from games;").stdout
+def test_signed_in_user_can_read_dashboard_tables(pg):
+    out = run_rolled_back(pg, "set local role authenticated; select count(*) from games;").stdout
     assert out.strip() == "1"
 
 
-def test_anon_cannot_read_raw_odds(pg):
+def test_signed_out_visitor_reads_nothing(pg):
+    out = run_rolled_back(pg, "set local role anon; select count(*) from games; select count(*) from plays;").stdout
+    assert out.split() == ["0", "0"]
+
+
+def test_dashboard_cannot_read_raw_odds(pg):
     out = run_rolled_back(pg, """
         insert into odds_snapshots (event_id, game_id, snapshot_at, bookmaker, market, outcome, price_decimal)
           values ('evt1', 'TEST001', '2026-01-10 20:00+00', 'bookA', 'h2h', 'Alphas', 1.9);
-        set local role anon;
+        set local role authenticated;
         select count(*) from odds_snapshots;
         select count(*) from closing_odds;
     """).stdout.split()
     assert out == ["0", "0"]
 
 
-def test_anon_cannot_write(pg):
+@pytest.mark.parametrize("role", ["anon", "authenticated"])
+def test_dashboard_roles_cannot_write(pg, role):
     result = run_rolled_back(
         pg,
-        "set local role anon; insert into plays (game_id, market, outcome, bookmaker, price_taken_decimal, model_prob) "
+        f"set local role {role}; insert into plays (game_id, market, outcome, bookmaker, price_taken_decimal, model_prob) "
         "values ('TEST001', 'h2h', 'Alphas', 'bookA', 1.9, 0.55);",
         check=False,
     )

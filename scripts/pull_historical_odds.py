@@ -38,7 +38,9 @@ def main() -> int:
     ap.add_argument("--season", default=config.BACKTEST_SEASON)
     ap.add_argument("--props", nargs="*", default=[], help="prop market keys, e.g. player_points")
     ap.add_argument("--props-regular-season-only", action="store_true", default=True)
-    ap.add_argument("--bookmakers", nargs="*", help="limit to these bookmaker keys")
+    ap.add_argument("--bookmakers", nargs="*", default=odds_api.DEFAULT_BOOKMAKERS,
+                    help="bookmaker keys (default: reference books plus the client's platforms, "
+                         "10 books, billed as one region)")
     ap.add_argument("--reserve", type=int, default=1_000, help="stop before credits left drop below this")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
@@ -51,8 +53,10 @@ def main() -> int:
     n_props_games = int(((season_games.status == "final") &
                          ((season_games.season_type == "Regular Season") | (not args.props_regular_season_only))).sum())
 
-    line_cost = odds_api.estimate_credits(len(plan), len(odds_api.GAME_MARKETS))
-    prop_cost = odds_api.estimate_credits(2 * n_props_games, len(args.props))
+    units = odds_api.region_units(bookmakers=args.bookmakers)
+    line_cost = odds_api.estimate_credits(len(plan), len(odds_api.GAME_MARKETS), units)
+    prop_cost = odds_api.estimate_credits(2 * n_props_games, len(args.props), units)
+    print(f"Bookmakers ({len(args.bookmakers)}, billed as {units} region): {', '.join(args.bookmakers)}")
     print(f"Season {args.season}: {plan.game_date.nunique()} game days, {len(plan)} snapshots "
           f"({(plan.kind == 'decision').sum()} decision, {(plan.kind == 'close').sum()} closing)")
     print(f"Game lines: about {line_cost:,} credits")

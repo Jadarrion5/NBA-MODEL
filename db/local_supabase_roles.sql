@@ -3,7 +3,7 @@
 -- Recreates the parts of Supabase that schema.sql relies on, so row-level
 -- security can be tested on a plain local Postgres:
 --   anon          the dashboard's read-only key
---   authenticated a signed-in user (not used yet)
+--   authenticated the signed-in dashboard user
 --   service_role  the pipeline's key, bypasses RLS
 -- Like Supabase, all three get full table privileges on schema public and the
 -- RLS policies decide what each may actually see or change.

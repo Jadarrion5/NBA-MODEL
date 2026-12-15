@@ -23,9 +23,11 @@ def test_parse_minutes_rejects_unknown_format():
 
 # --- schedule --------------------------------------------------------------------
 
-def _game(gid, status=3, text="Final", utc="2026-01-11T00:30:00Z", if_nec="false", hs=110, as_=100):
+def _game(gid, status=3, text="Final", utc="2026-01-11T00:30:00Z", if_nec="false", hs=110, as_=100,
+          est="2026-01-10T19:30:00Z"):
     return {"gameId": gid, "gameStatus": status, "gameStatusText": text,
-            "gameDateEst": "2026-01-10T00:00:00Z", "gameDateTimeUTC": utc, "ifNecessary": if_nec,
+            "gameDateEst": "2026-01-10T00:00:00Z", "gameDateTimeUTC": utc, "gameDateTimeEst": est,
+            "ifNecessary": if_nec,
             "homeTeam": {"teamId": 1, "teamCity": "City A", "teamName": "Alphas", "teamTricode": "TSA", "score": hs},
             "awayTeam": {"teamId": 2, "teamCity": "City B", "teamName": "Betas", "teamTricode": "TSB", "score": as_}}
 
@@ -35,13 +37,15 @@ def test_parse_schedule():
         _game("0012500001"),                                          # preseason: dropped
         _game("0022500001"),                                          # regular, final
         _game("0022500002", status=1, text="PPD", hs=0, as_=0),       # postponed
-        _game("0022500003", status=1, text="7:00 pm ET", utc="2026-01-11T00:00:00Z"),  # time not set
+        _game("0022500003", status=1, text="TBD", utc="2026-01-10T05:00:00Z",
+              est="2026-01-10T00:00:00Z"),                            # time not set yet
+        _game("0022500004", utc="2026-01-11T00:00:00Z", est="2026-01-10T19:00:00Z"),  # 7 pm EST
         _game("0042500107", status=1, text="", if_nec="true"),        # unplayed if-necessary: dropped
         _game("0052500001"),                                          # play-in
         _game("0062500001"),                                          # NBA Cup final: dropped
     ]}]}}
     games, teams = history.parse_schedule(data, "2025-26")
-    assert games.game_id.tolist() == ["0022500001", "0022500002", "0022500003", "0052500001"]
+    assert games.game_id.tolist() == ["0022500001", "0022500002", "0022500003", "0022500004", "0052500001"]
     g = games.set_index("game_id")
     assert g.loc["0022500001", "status"] == "final"
     assert g.loc["0022500001", "home_score"] == 110
@@ -49,6 +53,8 @@ def test_parse_schedule():
     assert g.loc["0022500002", "status"] == "postponed"
     assert pd.isna(g.loc["0022500002", "home_score"])
     assert pd.isna(g.loc["0022500003", "tipoff_utc"])
+    # Midnight UTC is a real 7:00 pm Eastern tip-off, not a missing time.
+    assert g.loc["0022500004", "tipoff_utc"] == pd.Timestamp("2026-01-11 00:00", tz="UTC")
     assert g.loc["0052500001", "season_type"] == "PlayIn"
     assert sorted(teams.team_id) == [1, 2]
     assert teams.conference.isna().all()   # not in the schedule; never guessed
@@ -74,6 +80,15 @@ def test_team_ratings_match_hand_calculation():
     assert out.loc[1, "off_rating"] == 116.74
     assert out.loc[1, "def_rating"] == 108.47
     assert out.loc[2, "off_rating"] == 108.47
+
+
+def test_team_ratings_fix_under_reported_team_minutes():
+    # Real case 0022600231: the official log gave one team 168 minutes instead of 240.
+    rows = _team_rows()
+    rows.loc[rows.team_id == 2, "minutes"] = 168.0
+    out = history.add_team_ratings(rows).set_index("team_id")
+    assert (out.minutes == 240.0).all()
+    assert out.loc[2, "pace"] == 96.80
 
 
 def test_team_ratings_refuse_incomplete_games():

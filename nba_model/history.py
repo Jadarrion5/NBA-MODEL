@@ -13,10 +13,13 @@ Derived numbers use the standard public formulas (Basketball-Reference glossary)
 
 from __future__ import annotations
 
+import logging
 import re
 
 import numpy as np
 import pandas as pd
+
+log = logging.getLogger(__name__)
 
 # Game id prefix -> season type. Preseason (001), All-Star (003) and the NBA Cup final
 # (006, which does not count in official stats) are left out.
@@ -60,7 +63,7 @@ def parse_schedule(data: dict, season: str) -> tuple[pd.DataFrame, pd.DataFrame]
                 "season": season,
                 "season_type": season_type,
                 "game_date": pd.Timestamp(g["gameDateEst"][:10]).date(),
-                "tipoff_utc": _tipoff(g.get("gameDateTimeUTC")),
+                "tipoff_utc": _tipoff(g),
                 "home_team_id": home["teamId"],
                 "away_team_id": away["teamId"],
                 "status": status,
@@ -82,16 +85,22 @@ def parse_schedule(data: dict, season: str) -> tuple[pd.DataFrame, pd.DataFrame]
     return games_df, teams_df
 
 
-def _tipoff(value: str | None):
+def _tipoff(g: dict):
+    """Tip-off in UTC, or NaT when the schedule has no time yet.
+
+    Midnight UTC is a real tip-off (7:00 pm EST / 8:00 pm EDT). A time is unset when
+    the status says TBD or the Eastern time is midnight, which no NBA game uses.
+    """
+    value = g.get("gameDateTimeUTC")
     if not value:
         return pd.NaT
-    ts = pd.Timestamp(value)
-    if ts.tzinfo is None:
-        ts = ts.tz_localize("UTC")
-    # The schedule uses midnight UTC when no time has been set yet.
-    if ts.hour == 0 and ts.minute == 0:
+    if "TBD" in (g.get("gameStatusText") or "").upper():
         return pd.NaT
-    return ts
+    est = g.get("gameDateTimeEst") or ""
+    if est[11:16] == "00:00":
+        return pd.NaT
+    ts = pd.Timestamp(value)
+    return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
 
 # --- team box scores -----------------------------------------------------------
@@ -120,6 +129,15 @@ def add_team_ratings(team: pd.DataFrame) -> pd.DataFrame:
     if (counts != 2).any():
         bad = sorted(team.loc[counts != 2, "game_id"].unique())[:10]
         raise ValueError(f"games without exactly two team rows: {bad}")
+
+    # Both teams always play the same minutes. The official log occasionally under-reports
+    # one side (0022600231: 168 for one team, 240 in every player row), so use the larger.
+    game_min = team.groupby("game_id").minutes.transform("max")
+    wrong = team.minutes != game_min
+    if wrong.any():
+        log.warning("team minutes corrected to the opponent's in %d rows, e.g. %s",
+                    int(wrong.sum()), sorted(team.loc[wrong, "game_id"].unique())[:5])
+        team = team.assign(minutes=game_min)
 
     opp = team.rename(columns={c: f"opp_{c}" for c in team.columns if c != "game_id"})
     m = team.merge(opp, on="game_id")

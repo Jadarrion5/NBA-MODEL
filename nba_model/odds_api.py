@@ -18,6 +18,8 @@ import logging
 import time
 from pathlib import Path
 
+import math
+
 import pandas as pd
 import requests
 
@@ -28,6 +30,24 @@ log = logging.getLogger(__name__)
 BASE = "https://api.the-odds-api.com/v4"
 SPORT = "basketball_nba"
 GAME_MARKETS = ["h2h", "spreads", "totals"]
+
+# Player prop markets the client asked for (Dec 16). Steals and blocks are kept as
+# separate markets and as the combined one, since books list all three.
+PROP_MARKETS = [
+    "player_points", "player_rebounds", "player_assists", "player_threes",
+    "player_points_rebounds_assists", "player_points_assists",
+    "player_points_rebounds", "player_rebounds_assists",
+    "player_steals", "player_blocks", "player_blocks_steals",
+]
+# The two prop markets in the first backtest (client's priority).
+BACKTEST_PROP_MARKETS = ["player_points", "player_points_rebounds_assists"]
+
+# The client's platforms that The Odds API carries (Onyx Odds is not listed there).
+CLIENT_BOOKS = ["novig", "kalshi", "prizepicks", "underdog", "courtside"]
+# Reference books for fair (no-vig) prices: one sharp book plus the deepest US markets.
+REFERENCE_BOOKS = ["pinnacle", "draftkings", "fanduel", "williamhill_us", "circasports"]
+# Ten books in total, so every request is billed as a single region.
+DEFAULT_BOOKMAKERS = REFERENCE_BOOKS + CLIENT_BOOKS
 TIMEOUT = 60
 RETRIES = 4
 
@@ -103,24 +123,38 @@ class OddsApiClient:
                         bookmakers: list[str] | None = None) -> dict:
         """All NBA events' odds in the snapshot at or before `when`."""
         iso = _iso(when)
-        params = {"regions": regions, "markets": ",".join(markets), "oddsFormat": "decimal",
-                  "dateFormat": "iso", "date": iso}
-        if bookmakers:
-            params["bookmakers"] = ",".join(bookmakers)
-        cost = 10 * len(markets) * len(regions.split(","))
-        key = f"historical_odds/{iso.replace(':', '')}_{'-'.join(markets)}_{regions}"
+        params, where = _book_params(regions, bookmakers)
+        params.update({"markets": ",".join(markets), "oddsFormat": "decimal",
+                       "dateFormat": "iso", "date": iso})
+        cost = 10 * len(markets) * region_units(regions, bookmakers)
+        key = f"historical_odds/{iso.replace(':', '')}_{'-'.join(markets)}_{where}"
         return self._get(f"/historical/sports/{SPORT}/odds", params, key, cost)
 
     def historical_event_odds(self, event_id: str, when: pd.Timestamp, markets: list[str],
                               regions="us", bookmakers: list[str] | None = None) -> dict:
         iso = _iso(when)
-        params = {"regions": regions, "markets": ",".join(markets), "oddsFormat": "decimal",
-                  "dateFormat": "iso", "date": iso}
-        if bookmakers:
-            params["bookmakers"] = ",".join(bookmakers)
-        cost = 10 * len(markets) * len(regions.split(","))
-        key = f"historical_event_odds/{event_id}/{iso.replace(':', '')}_{'-'.join(markets)}_{regions}"
+        params, where = _book_params(regions, bookmakers)
+        params.update({"markets": ",".join(markets), "oddsFormat": "decimal",
+                       "dateFormat": "iso", "date": iso})
+        cost = 10 * len(markets) * region_units(regions, bookmakers)
+        key = f"historical_event_odds/{event_id}/{iso.replace(':', '')}_{'-'.join(markets)}_{where}"
         return self._get(f"/historical/sports/{SPORT}/events/{event_id}/odds", params, key, cost)
+
+
+def region_units(regions: str = "us", bookmakers: list[str] | None = None) -> int:
+    """How many regions a request is billed as. With a bookmaker list, the API bills
+    every group of up to 10 bookmakers as one region, and ignores `regions`."""
+    if bookmakers:
+        return math.ceil(len(set(bookmakers)) / 10)
+    return len(regions.split(","))
+
+
+def _book_params(regions: str, bookmakers: list[str] | None) -> tuple[dict, str]:
+    """Request params for the book selection, and a cache-key tag that names it."""
+    if bookmakers:
+        books = sorted(set(bookmakers))
+        return {"bookmakers": ",".join(books)}, "books-" + "-".join(books)
+    return {"regions": regions}, regions
 
 
 def _iso(ts) -> str:
