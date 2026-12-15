@@ -147,3 +147,18 @@ def test_bookmaker_list_billing_and_cache_key():
     _, tag_other = odds_api._book_params("us", ["kalshi", "pinnacle"])
     assert tag != tag_other  # different book lists never share a cache file
     assert len(odds_api.DEFAULT_BOOKMAKERS) == 10
+
+
+def test_player_name_matching():
+    assert odds_api.normalize_name("Dennis Schröder") == "dennis schroder"
+    assert odds_api.normalize_name("P.J. Washington Jr.") == "pj washington"
+    assert odds_api.normalize_name("De'Andre Hunter") == "deandre hunter"
+    assert odds_api.normalize_name("Karl-Anthony Towns") == "karl anthony towns"
+    players = pd.DataFrame({"player_id": [1, 2, 3, 4],
+                            "full_name": ["Nic Claxton", "Jalen Williams", "Jaylin Williams", "Jalen Williams"]})
+    pool = pd.DataFrame({"game_id": ["G1", "G1", "G1", "G2"], "player_id": [1, 2, 3, 4]})
+    odds = pd.DataFrame({"game_id": ["G1", "G1", "G2", "G1"],
+                         "player_name_raw": ["Nicolas Claxton", "Jalen Williams", "Jalen Williams", "Nobody Here"]})
+    m = odds_api.match_players(odds, players, pool)
+    assert m.player_id.tolist()[:3] == [1, 2, 4]          # alias, and same name on different teams
+    assert pd.isna(m.player_id.iloc[3])                    # unknown name stays unmatched (void)

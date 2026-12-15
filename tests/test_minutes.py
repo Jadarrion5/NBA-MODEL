@@ -43,3 +43,15 @@ def test_absence_moves_minutes_to_teammates(data):
     # The remaining players still fill the team's minutes: the star's share was redistributed.
     assert after.sum() == pytest.approx(before)
     assert (after.values > model.predict(rows)[rows.player_id != star].values - 1e-9).all()
+
+
+def test_minutes_if_played_is_consistent(data):
+    *_, d = data
+    model = M.MinutesModel(dict(n_estimators=30, min_child_samples=5)).fit(d)
+    exp, cond, p = model.predict(d), model.predict_if_played(d), model.p_play(d)
+    assert ((p >= 0) & (p <= 1)).all()
+    # expected = P(plays) x minutes-if-played, wherever the 48-minute cap is not hit
+    ok = cond < 48
+    assert np.allclose(exp[ok], (p * cond)[ok], atol=1e-6)
+    assert (cond >= exp - 1e-9).all()
+    assert model.sd(cond).notna().all()

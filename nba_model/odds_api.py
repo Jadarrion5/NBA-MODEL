@@ -260,3 +260,42 @@ def match_events(odds: pd.DataFrame, games: pd.DataFrame, teams: pd.DataFrame,
     m = m[(m.commence_time - m.tipoff_utc).abs() <= max_gap]
     m = m.sort_values("commence_time").drop_duplicates("event_id")
     return odds.merge(m[["event_id", "game_id"]], on="event_id", how="left")
+
+
+# --- matching prop players to NBA player ids ----------------------------------------
+
+_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+# Known spellings that differ after normalising (odds name -> NBA name), added when seen.
+PLAYER_NAME_ALIASES: dict[str, str] = {
+    "Nicolas Claxton": "Nic Claxton",
+    "Carlton Carrington": "Bub Carrington",
+    "Herb Jones": "Herbert Jones",
+    "Vincent Williams Jr": "Vince Williams Jr.",
+    "Ron Holland": "Ronald Holland II",
+    "Moe Wagner": "Moritz Wagner",
+    "Yang Hansen": "Hansen Yang",
+}
+
+
+def normalize_name(name: str) -> str:
+    """Lower case, accents and punctuation removed, suffixes (Jr., III) dropped."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode()
+    s = "".join(ch if ch.isalnum() or ch == " " else " " if ch == "-" else "" for ch in s.lower())
+    parts = [p for p in s.split() if p not in _SUFFIXES]
+    return " ".join(parts)
+
+
+def match_players(odds: pd.DataFrame, players: pd.DataFrame, pool: pd.DataFrame) -> pd.DataFrame:
+    """Add player_id to prop rows. A name only matches a player in `pool` for that game
+    (game_id, player_id: both teams' players), so two players with one name never mix.
+    Unmatched rows keep player_id NaN; their props are treated as void."""
+    names = players[["player_id", "full_name"]].assign(key=lambda d: d.full_name.map(normalize_name))
+    cand = pool[["game_id", "player_id"]].drop_duplicates().merge(names[["player_id", "key"]], on="player_id")
+    cand = cand.drop_duplicates(["game_id", "key"], keep=False)        # ambiguous names never match
+    alias = {normalize_name(k): normalize_name(v) for k, v in PLAYER_NAME_ALIASES.items()}
+    out = odds.copy()
+    raw_key = out.player_name_raw.map(lambda n: None if pd.isna(n) else normalize_name(n))
+    out["key"] = raw_key.map(lambda k: alias.get(k, k))
+    out = out.merge(cand, on=["game_id", "key"], how="left").drop(columns="key")
+    return out

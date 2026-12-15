@@ -160,6 +160,29 @@ def test_missing_rotation_uses_only_earlier_games(league):
     pd.testing.assert_frame_equal(base[keep].reset_index(drop=True), again[keep].reset_index(drop=True))
 
 
+def test_missing_rotation_ignores_last_season_and_departed_players(league):
+    games, ts, ps = league
+    team1 = ps[ps.team_id == 1].drop_duplicates("game_id").game_id.tolist()
+    season = games.set_index("game_id").season
+    first_new = next(g for g in team1 if season[g] == "2025-26")
+    # Player 12 is gone at the start of the new season: not "missing" from last season's rotation.
+    ps2 = ps[~((ps.player_id == 12) & ps.game_id.map(season).eq("2025-26"))]
+    m = F.missing_rotation(games, ps2).set_index(["game_id", "team_id"])
+    assert m.loc[(first_new, 1), "missing_players"] == 0
+    # Player 11 moves to team 2 mid-season: after his first game there, not missing for team 1.
+    team2 = ps[ps.team_id == 2].drop_duplicates("game_id").game_id.tolist()
+    move = team2[3]
+    move_date = games.set_index("game_id").game_date[move]
+    gd = ps.game_id.map(games.set_index("game_id").game_date)
+    ps3 = ps[~((ps.player_id == 11) & (gd >= move_date))]
+    moved = ps[(ps.player_id == 21) & (ps.game_id == move)].assign(player_id=11)
+    ps3 = pd.concat([ps3, moved], ignore_index=True)
+    m3 = F.missing_rotation(games, ps3).set_index(["game_id", "team_id"])
+    after = [g for g in team1 if games.set_index("game_id").game_date[g] > move_date
+             and season[g] == season[move]]
+    assert after and all(m3.loc[(g, 1), "missing_players"] == 0 for g in after)
+
+
 def test_player_rates_and_absence(league):
     games, ts, ps = league
     # Remove player 10 from one game: he "misses" it.

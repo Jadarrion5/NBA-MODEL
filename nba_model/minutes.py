@@ -65,30 +65,54 @@ def build_dataset(games: pd.DataFrame, team_stats: pd.DataFrame, player_stats: p
 
 
 class MinutesModel:
+    """Minutes in two parts: the chance he plays tonight, and his minutes if he plays.
+
+    Expected minutes = P(plays) x minutes-if-played. Each team's expected minutes are
+    scaled to the team total, and the same scale is applied to minutes-if-played, so
+    the two stay consistent. Props are void when a player does not play, so props
+    use minutes-if-played; team totals and redistribution use expected minutes.
+    """
+
     def __init__(self, params: dict | None = None):
         self.params = {**PARAMS, **(params or {})}
-        self.model: lgb.LGBMRegressor | None = None
+        self.play_model: lgb.LGBMClassifier | None = None
+        self.cond_model: lgb.LGBMRegressor | None = None
         self.team_minutes = TEAM_MINUTES
-        self.resid_sd: pd.Series | None = None    # by predicted-minutes bucket
+        self.resid_sd: pd.Series | None = None    # minutes-if-played spread, by predicted bucket
 
     def fit(self, d: pd.DataFrame) -> "MinutesModel":
-        self.model = lgb.LGBMRegressor(**self.params)
-        self.model.fit(d[INPUTS], d.minutes)
+        played = d.minutes > 0
+        self.play_model = lgb.LGBMClassifier(**self.params).fit(d[INPUTS], played.astype(int))
+        self.cond_model = lgb.LGBMRegressor(**self.params).fit(d.loc[played, INPUTS], d.minutes[played])
         self.team_minutes = float(d.groupby(["game_id", "team_id"]).minutes.sum().mean())
-        pred = self.predict(d, normalise=False)
-        buckets = _bucket(pred)
-        self.resid_sd = (d.minutes - pred).groupby(buckets).std()
+        cond = self.predict_if_played(d[played])
+        self.resid_sd = (d.minutes[played] - cond).groupby(_bucket(cond)).std()
         return self
 
+    def p_play(self, d: pd.DataFrame) -> pd.Series:
+        return pd.Series(self.play_model.predict_proba(d[INPUTS])[:, 1], index=d.index)
+
+    def _parts(self, d: pd.DataFrame):
+        cond = pd.Series(np.clip(self.cond_model.predict(d[INPUTS]), 0, 48), index=d.index)
+        raw = self.p_play(d) * cond
+        team_sum = raw.groupby([d.game_id, d.team_id]).transform("sum")
+        scale = (self.team_minutes / team_sum.where(team_sum > 0)).fillna(1.0)
+        return raw, cond, scale
+
     def predict(self, d: pd.DataFrame, normalise: bool = True) -> pd.Series:
-        raw = pd.Series(np.clip(self.model.predict(d[INPUTS]), 0, 48), index=d.index)
+        """Expected minutes (including the chance he does not play)."""
+        raw, _, scale = self._parts(d)
         if not normalise:
             return raw
-        team_sum = raw.groupby([d.game_id, d.team_id]).transform("sum")
-        scaled = raw * (self.team_minutes / team_sum.where(team_sum > 0))
-        return scaled.clip(0, 48).fillna(0)
+        return (raw * scale).clip(0, 48)
+
+    def predict_if_played(self, d: pd.DataFrame) -> pd.Series:
+        """Minutes if he plays, on the same team scale as predict()."""
+        _, cond, scale = self._parts(d)
+        return (cond * scale).clip(0, 48)
 
     def sd(self, pred: pd.Series) -> pd.Series:
+        """Spread of minutes-if-played around `pred` (from predict_if_played)."""
         return _bucket(pred).map(self.resid_sd).astype(float).fillna(float(self.resid_sd.mean()))
 
 

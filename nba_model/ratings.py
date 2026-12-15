@@ -24,10 +24,10 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-HALF_LIFE_DAYS = 60.0
-ALPHA_PPP = 30.0
-ALPHA_PACE = 30.0
-LOOKBACK_DAYS = 400          # games older than this are ignored (weight would be ~1%)
+HALF_LIFE_DAYS = 90.0         # tuned on 2023-24 and 2024-25 only (scripts/tune_ratings.py)
+ALPHA_PPP = 3.0
+ALPHA_PACE = 3.0
+LOOKBACK_DAYS = 400          # games older than this are ignored (weight about 5% at a 90-day half-life)
 
 
 @dataclass

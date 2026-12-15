@@ -23,9 +23,9 @@ import numpy as np
 import pandas as pd
 
 TEAM_WINDOW = 10           # games in the "recent form" window for teams
-PLAYER_WINDOWS = (5, 10)   # games in the recent windows for players
+PLAYER_WINDOWS = (5, 10, 30)   # games in the recent windows for players (30 carries across seasons)
 REST_CAP = 10              # days; longer gaps (season start, All-Star break) count as 10
-PER36_STATS = ["pts", "reb", "ast", "fg3m", "fga", "fta", "tov"]
+PER36_STATS = ["pts", "reb", "ast", "fg3m", "stl", "blk", "fga", "fta", "tov"]
 
 
 def _asof(left: pd.DataFrame, right: pd.DataFrame, by: str) -> pd.DataFrame:
@@ -179,7 +179,8 @@ def missing_rotation(games: pd.DataFrame, player_stats: pd.DataFrame,
     """Per (game, team): rotation players who are not available for this game.
 
     Rotation = played (minutes > 0) for this team in any of its last ROTATION_LOOKBACK
-    finished games before this game. `available` lists (game_id, player_id) who can
+    finished games before this game, in the same season. A player whose latest game
+    before this one was for another team has left and is not counted as missing. `available` lists (game_id, player_id) who can
     play; by default the game's box score (everyone dressed, DNPs included). Live, it
     comes from the injury report and lineups instead.
 
@@ -188,10 +189,11 @@ def missing_rotation(games: pd.DataFrame, player_stats: pd.DataFrame,
     """
     if available is None:
         available = player_stats[["game_id", "player_id"]]
-    g = games[["game_id", "game_date"]].assign(game_date=lambda d: pd.to_datetime(d.game_date))
+    g = games[["game_id", "game_date", "season"]].assign(game_date=lambda d: pd.to_datetime(d.game_date))
     played = player_stats[player_stats.minutes > 0][["game_id", "player_id", "team_id"]].merge(g, on="game_id")
 
-    team_games = played[["game_id", "team_id", "game_date"]].drop_duplicates().sort_values(["team_id", "game_date"])
+    team_games = (played[["game_id", "team_id", "game_date", "season"]].drop_duplicates()
+                  .sort_values(["team_id", "game_date"]))
     team_games["seq"] = team_games.groupby("team_id").cumcount()
     played = played.merge(team_games[["game_id", "team_id", "seq"]], on=["game_id", "team_id"])
 
@@ -211,10 +213,18 @@ def missing_rotation(games: pd.DataFrame, player_stats: pd.DataFrame,
         p = by_team.get(tgt.team_id)
         if p is None or tgt.n_before == 0:
             continue
-        recent = p[(p.seq >= tgt.n_before - ROTATION_LOOKBACK) & (p.seq < tgt.n_before)]
+        recent = p[(p.seq >= tgt.n_before - ROTATION_LOOKBACK) & (p.seq < tgt.n_before)
+                   & (p.season == tgt.season)]
         for pid in recent.player_id.unique():
             rows.append((tgt.game_id, tgt.team_id, pid, tgt.game_date))
     rot = pd.DataFrame(rows, columns=["game_id", "team_id", "player_id", "game_date"])
+    if not rot.empty:
+        # Drop players who have since played for another team (traded or released and signed).
+        last = played.sort_values("game_date")[["player_id", "game_date", "team_id"]].rename(
+            columns={"team_id": "last_team"})
+        rot = pd.merge_asof(rot.sort_values("game_date"), last, on="game_date", by="player_id",
+                            allow_exact_matches=False)
+        rot = rot[rot.last_team == rot.team_id].drop(columns="last_team")
     if rot.empty:
         return pd.DataFrame(columns=["game_id", "team_id", "missing_players", "missing_min", "missing_usage_min"])
 
