@@ -36,3 +36,4 @@ __pycache__/
 
 # office lock files
 ~$*
+data/live/

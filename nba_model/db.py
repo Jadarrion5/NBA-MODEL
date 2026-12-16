@@ -99,6 +99,12 @@ class Supabase:
         self._call("PATCH", table, params=params, body={k: clean(v) for k, v in values.items()},
                    prefer="return=minimal")
 
+    def delete(self, table: str, **filters) -> None:
+        """Delete rows matching PostgREST filters, e.g. game_id='in.(a,b)'. Refuses an empty filter."""
+        if not filters:
+            raise ValueError("delete needs at least one filter")
+        self._call("DELETE", table, params=filters, prefer="return=minimal")
+
     def select(self, table: str, columns: str = "*", **filters) -> list[dict]:
         """Read every matching row (pages of 1000). Filters are PostgREST strings, e.g. game_date='gte.2026-10-20'."""
         out, start = [], 0

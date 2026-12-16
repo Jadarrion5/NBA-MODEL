@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nba_model import config, db, history, live, nba_web, odds_api, store  # noqa: E402
+from nba_model import config, db, history, live, nba_web, odds_api, settle, store  # noqa: E402
 
 log = logging.getLogger("run_live")
 ET = "America/New_York"
@@ -140,6 +140,50 @@ def outs_from_box(day) -> set:
     return {"dressed": set(zip(dressed.team_id, dressed.player_id))}
 
 
+SNAPSHOT_KEEP_DAYS = 3
+SNAPSHOT_COLS = ["event_id", "game_id", "snapshot_at", "bookmaker", "book_updated_at", "market", "outcome",
+                 "player_id", "player_name_raw", "point", "price_decimal"]
+
+
+def in_list(values) -> str:
+    return "in.(" + ",".join(str(v) for v in values) + ")"
+
+
+def settle_pending(sb: db.Supabase, hist: dict) -> int:
+    """Grade pending plays whose games are final; then drop odds snapshots of games settled
+    more than SNAPSHOT_KEEP_DAYS ago (the database stays inside the free tier)."""
+    pending = pd.DataFrame(sb.select("plays", result="eq.pending"))
+    games = hist["games"]
+    final = games[games.status == "final"]
+    if len(pending):
+        pending = pending[pending.game_id.isin(final.game_id)]
+    if len(pending):
+        ids = sorted(pending.game_id.unique())
+        snaps = pd.DataFrame(sb.select("odds_snapshots", game_id=in_list(ids)))
+        tips = final.set_index("game_id").tipoff_utc.reindex(ids)
+        box = hist["player_game_stats"][hist["player_game_stats"].game_id.isin(ids)]
+        for row in settle.settle(pending, box, snaps, tips).itertuples(index=False):
+            values = row._asdict()
+            sb.update("plays", {k: v for k, v in values.items() if k != "id"}, id=values["id"])
+        log.info("settled %d plays from %d games", len(pending), len(ids))
+    old = final[pd.to_datetime(final.game_date) < pd.Timestamp.now() - pd.Timedelta(days=SNAPSHOT_KEEP_DAYS)]
+    recent_old = old[pd.to_datetime(old.game_date) >= pd.Timestamp.now() - pd.Timedelta(days=SNAPSHOT_KEEP_DAYS + 7)]
+    if len(recent_old):
+        sb.delete("odds_snapshots", game_id=in_list(sorted(recent_old.game_id)))
+    return len(pending)
+
+
+def snapshot_rows(odds: pd.DataFrame, projections: pd.DataFrame) -> pd.DataFrame:
+    """Odds rows at the lines that were priced (both sides), for the closing line later."""
+    p = projections.assign(_pt=projections.point.abs().round(2), _pid=projections.player_id.fillna(-1).astype(int))
+    keep = set(zip(p.game_id, p.bookmaker, p.market, p._pid, p._pt.fillna(-1)))
+    o = odds.assign(_pid=odds.player_id.fillna(-1).astype(int), _pt=odds.point.astype(float).abs().round(2).fillna(-1))
+    mask = [k in keep for k in zip(o.game_id, o.bookmaker, o.market, o._pid, o._pt)]
+    out = o[mask].reindex(columns=SNAPSHOT_COLS)
+    out["player_id"] = out.player_id.astype("Int64")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--date", help="US Eastern date (default: today)")
@@ -194,6 +238,11 @@ def main() -> int:
     if added:
         sent = store.upload(sb, added)
         log.info("history added to Supabase: %s", sent)
+    settle_pending(sb, hist)
+    snaps = snapshot_rows(odds, proj)
+    sb.upsert("odds_snapshots", snaps, on_conflict="event_id,snapshot_at,bookmaker,market,outcome,player_name_raw,point",
+              ignore_duplicates=True)
+    log.info("odds snapshots stored: %d rows", len(snaps))
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     run_id = sb.start_run("live", pd.Timestamp.now(tz="UTC"), model_version="v2", code_version=commit or None,
                           params={"sims": args.sims, "date": str(day.date())})
