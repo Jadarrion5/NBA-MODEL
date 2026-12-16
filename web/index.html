@@ -95,10 +95,10 @@ footer{padding:24px 0 40px}
 <div id="login" hidden>
   <form id="login-form" autocomplete="on">
     <h1>NBA projections</h1>
-    <p class="mute" style="margin:0">Sign in to see today's numbers.</p>
-    <label for="email">Email</label>
+    <p class="mute" style="margin:0" id="login-hint">Sign in to see today's numbers.</p>
+    <label for="email" id="email-label">Email</label>
     <input id="email" type="email" autocomplete="username" required>
-    <label for="password">Password</label>
+    <label for="password" id="password-label">Password</label>
     <input id="password" type="password" autocomplete="current-password" required>
     <button class="btn" type="submit">Sign in</button>
     <p id="login-err" role="alert"></p>
@@ -357,14 +357,27 @@ async function start() {
   if (DEMO) { D = await loadDemo(); $('app').hidden = false; render(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {auth: {persistSession: true, autoRefreshToken: true}});
   const {data: {session}} = await sb.auth.getSession();
-  if (!session) { $('login').hidden = false; return; }
+  if (!session) {
+    // Passphrase mode: one dashboard account whose email sits in config.js, so only the
+    // passphrase (its password) is asked. The data stays behind Supabase sign-in either way.
+    if (CFG.loginEmail) {
+      $('email').value = CFG.loginEmail; $('email').hidden = $('email-label').hidden = true;
+      $('password-label').textContent = 'Passphrase';
+      $('login-hint').textContent = 'Enter the passphrase to see today\'s numbers. This device stays signed in.';
+    }
+    $('login').hidden = false; $('password').focus(); return;
+  }
   $('signout').hidden = false;
   D = await loadLive(); $('app').hidden = false; render();
 }
 $('login-form').addEventListener('submit', async e => {
   e.preventDefault(); $('login-err').textContent = '';
   const {error} = await sb.auth.signInWithPassword({email: $('email').value.trim(), password: $('password').value});
-  if (error) { $('login-err').textContent = 'Sign-in failed: ' + error.message; return; }
+  if (error) {
+    $('login-err').textContent = CFG.loginEmail && /invalid login credentials/i.test(error.message)
+      ? 'That passphrase did not work.' : 'Sign-in failed: ' + error.message;
+    return;
+  }
   $('login').hidden = true; start();
 });
 $('signout').addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
