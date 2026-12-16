@@ -2,8 +2,10 @@
 [build]
   publish = "web"
   command = ""
-  # Pushes that change nothing in web/ do not deploy (saves build credits).
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- web/ netlify.toml"
+  # Pushes that change nothing in web/ do not deploy (each deploy costs credits on the shared
+  # free plan). Fail-safe: with no build cache Netlify sets CACHED_COMMIT_REF to COMMIT_REF,
+  # and a plain diff would then skip a real deploy, so equal refs always build.
+  ignore = "[ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ] && git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- web/ netlify.toml"
 
 [[headers]]
   for = "/*"
