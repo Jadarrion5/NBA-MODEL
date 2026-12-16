@@ -94,12 +94,13 @@ def season_prefixes(season: str) -> list[str]:
 
 def load(db: Supabase, seasons: list[str]) -> dict[str, pd.DataFrame]:
     """Load the history for these seasons back from Supabase, typed like the local parquet."""
-    out = {"teams": typed("teams", pd.DataFrame(db.select("teams"))),
-           "players": typed("players", pd.DataFrame(db.select("players")))}
+    # pages are only stable with a sort order: sort by each table's key
+    out = {"teams": typed("teams", pd.DataFrame(db.select("teams", order=TABLES["teams"]))),
+           "players": typed("players", pd.DataFrame(db.select("players", order=TABLES["players"])))}
     in_list = "(" + ",".join(f'"{s}"' for s in seasons) + ")"
-    out["games"] = typed("games", pd.DataFrame(db.select("games", season=f"in.{in_list}")))
+    out["games"] = typed("games", pd.DataFrame(db.select("games", season=f"in.{in_list}", order=TABLES["games"])))
     for name in ["team_game_stats", "player_game_stats"]:
         rows = [r for s in seasons for pre in season_prefixes(s)
-                for r in db.select(name, "*", game_id=f"like.{pre}*")]
+                for r in db.select(name, "*", game_id=f"like.{pre}*", order=TABLES[name])]
         out[name] = typed(name, pd.DataFrame(rows))
     return out
