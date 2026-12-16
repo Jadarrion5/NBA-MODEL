@@ -166,6 +166,7 @@ def test_scheduler_starts_a_close_run_only_when_a_game_tips_soon(pg):
     sql = SCHEDULER.read_text(encoding="utf-8").replace("create extension if not exists pg_cron;", "") \
         .replace("create extension if not exists pg_net;", "")
     out = pg.psql(f"""begin; {SCHEDULER_STUBS} {sql} {SEED}
+        select vault.create_secret('test-token', 'github_actions_token');
         update games set status = 'scheduled', tipoff_utc = now() + interval '90 minutes';
         select public.start_close_if_tip_soon();
         select 'after_90:' || count(*) from net.calls;
@@ -179,6 +180,6 @@ def test_scheduler_starts_a_close_run_only_when_a_game_tips_soon(pg):
         rollback;""", check=False)
     text = out.stdout + out.stderr
     assert "after_90:0" in text and "after_30:1" in text
-    assert "call:close https://api.github.com/repos/Jadarrion5/NBA-MODEL/actions/workflows/daily-projections.yml/dispatches Bearer PASTE_GITHUB_TOKEN_HERE" in text
+    assert "call:close https://api.github.com/repos/Jadarrion5/NBA-MODEL/actions/workflows/daily-projections.yml/dispatches Bearer test-token" in text
     assert "jobs:nba-close-check=45 * * * *,nba-full-afternoon=15 21 * * *,nba-full-morning=15 16 * * *" in text
     assert "permission denied for function start_projections" in text   # the dashboard user cannot start runs

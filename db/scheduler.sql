@@ -2,17 +2,18 @@
 -- drops runs, so Supabase's scheduler (pg_cron) starts the "Daily projections" workflow through
 -- the GitHub API instead. GitHub's schedule stays as a once-a-day backup that skips itself.
 --
--- Run once in the Supabase SQL Editor after pasting the GitHub token below. Safe to run again
--- (jobs are replaced by name). The token is stored encrypted in Supabase Vault: never commit it.
--- Times are UTC. Eastern is UTC-5 from Nov 1 to Mar 8 (UTC-4 after: move the full runs an hour earlier).
+-- Run once in the Supabase SQL Editor. Safe to run again (jobs are replaced by name).
+-- Runs start working once the token is stored (step 1); until then the calls fail harmlessly.
+-- Times are UTC. Eastern is UTC-5 until Mar 14, 2027 (UTC-4 from then: move the full runs an hour earlier).
 
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
--- 1. The token: a fine-grained GitHub token from the account that owns the repo, for the
---    NBA-MODEL repository only, permission "Actions: Read and write". Replace the text in quotes.
---    If you run this file again later, delete this line first (the secret already exists).
-select vault.create_secret('PASTE_GITHUB_TOKEN_HERE', 'github_actions_token');
+-- 1. The token, stored by the repo owner himself in the SQL Editor as a separate one-line query
+--    (so nobody else sees it; Supabase Vault keeps it encrypted; never put it in this file):
+--      select vault.create_secret('THE_TOKEN', 'github_actions_token');
+--    A fine-grained GitHub token from the account that owns the repo, for the NBA-MODEL
+--    repository only, permission "Actions: Read and write".
 
 -- 2. Starts the workflow. mode 'full': odds for every game. mode 'close': props for the games
 --    that tip off within 60 minutes, which become the closing lines for the tracker.

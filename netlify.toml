@@ -1,0 +1,12 @@
+# Netlify hosts the dashboard (web/) as a static page: no build step.
+[build]
+  publish = "web"
+  command = ""
+  # Pushes that change nothing in web/ do not deploy (saves build credits).
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- web/ netlify.toml"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
