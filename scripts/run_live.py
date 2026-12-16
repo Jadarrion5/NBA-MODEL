@@ -1,0 +1,217 @@
+"""Daily projection job (GitHub Actions, or locally for a dry run).
+
+    # cloud: history from Supabase, new games from www.nba.com, live odds, results to Supabase
+    python scripts/run_live.py
+
+    # offline check on a past date: local history cut before the date, the backtest's saved
+    # odds, results to data/live/<date>.json. Spends no odds credits and writes nothing remote.
+    python scripts/run_live.py --date 2026-03-10 --history local --odds saved --write json
+
+Steps: load history, add finished games and the day's schedule from www.nba.com, read
+odds, project and price every line (nba_model/live.py), write a model run, projections,
+player projections and the flagged plays (tracker) to Supabase.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from nba_model import config, db, history, live, nba_web, odds_api, store  # noqa: E402
+
+log = logging.getLogger("run_live")
+ET = "America/New_York"
+LIVE_DIR = config.DATA_DIR / "live"
+
+
+def today_et() -> pd.Timestamp:
+    return pd.Timestamp.now(tz=ET).normalize().tz_localize(None)
+
+
+def local_history(day) -> dict:
+    """Local parquet as it stood before `day`: later games become scheduled, their results removed."""
+    t = {n: store.local_table(n) for n in store.TABLES}
+    g = t["games"]
+    gd = pd.to_datetime(g.game_date)
+    g = g[gd <= pd.Timestamp(day)].copy()
+    on_day = pd.to_datetime(g.game_date) == pd.Timestamp(day)
+    g.loc[on_day, ["status", "home_score", "away_score"]] = ["scheduled", np.nan, np.nan]
+    t["games"] = g
+    done = set(g.game_id[~on_day])
+    for n in ["team_game_stats", "player_game_stats"]:
+        t[n] = t[n][t[n].game_id.isin(done)]
+    return t
+
+
+def top_up(hist: dict, day, web: nba_web.NbaWeb) -> dict:
+    """Add finished games since the last one in the history, and the day's schedule, from www.nba.com."""
+    games = hist["games"]
+    final = games[games.status == "final"]
+    start = pd.Timestamp(final.game_date.max()) + pd.Timedelta(days=1) if len(final) else pd.Timestamp(day)
+    new_g, new_p, new_t, names = [], [], [], []
+    for d in pd.date_range(start, pd.Timestamp(day)):
+        g = nba_web.parse_day(web.day(d), d)
+        if d.date() < pd.Timestamp(day).date():
+            for gid in g.game_id[g.status == "final"]:
+                p, n, t = nba_web.parse_game(web.game(gid))
+                new_p.append(p), new_t.append(t), names.append(n)
+        new_g.append(g)
+    if not new_g:
+        return {}
+    g = pd.concat(new_g, ignore_index=True)
+    added = {"games": g}
+    if new_t:
+        t = history.add_team_ratings(pd.concat(new_t, ignore_index=True))
+        p = history.add_usage(pd.concat(new_p, ignore_index=True), t)
+        added["team_game_stats"], added["player_game_stats"] = t, p
+        n = pd.concat(names).drop_duplicates("player_id")
+        added["players"] = n[~n.player_id.isin(hist["players"].player_id)]
+    for name, df in added.items():
+        key = store.TABLES[name].split(",")
+        old = hist[name]
+        hist[name] = pd.concat([old[~old.set_index(key).index.isin(df.set_index(key).index)], df],
+                               ignore_index=True)
+    log.info("from www.nba.com: %d games (%s to %s), %d box scores", len(g), start.date(), day,
+             len(added.get("team_game_stats", [])) // 2)
+    return added
+
+
+def saved_odds(day, hist: dict) -> pd.DataFrame:
+    """The backtest's saved odds for a past date, at the decision snapshot."""
+    season = hist["games"].loc[pd.to_datetime(hist["games"].game_date) == pd.Timestamp(day), "season"].iloc[0]
+    o = pd.read_parquet(config.DATA_DIR / "intermediate" / f"odds_snapshots_{season}.parquet")
+    ids = set(hist["games"].game_id[pd.to_datetime(hist["games"].game_date) == pd.Timestamp(day)])
+    o = o[o.game_id.isin(ids) & (o.snapshot_kind == "decision")]
+    return o
+
+
+def live_odds(hist: dict, day, max_credits: int) -> pd.DataFrame:
+    client = odds_api.OddsApiClient()
+    games = hist["games"]
+    today = games[pd.to_datetime(games.game_date) == pd.Timestamp(day)]
+    events = pd.DataFrame(client.events())
+    if events.empty:
+        return pd.DataFrame()
+    events["commence_time"] = pd.to_datetime(events.commence_time, utc=True)
+    ev = odds_api.match_events(events.rename(columns={"id": "event_id"}), today, hist["teams"])
+    ev = ev[ev.game_id.notna()]
+    cost = odds_api.live_cost(len(ev))
+    if cost > max_credits:
+        raise SystemExit(f"a full pull costs about {cost} credits, above --max-credits {max_credits}. Stopped.")
+    now = pd.Timestamp.now(tz="UTC")
+    rows = [odds_api.parse_odds_response(client.live_odds(), snapshot_at=now)]
+    for eid in ev.event_id:
+        rows.append(odds_api.parse_odds_response([client.live_event_odds(eid, odds_api.PROP_MARKETS)], snapshot_at=now))
+    log.info("odds: %d events, about %d credits used, %s left", len(ev), client.used_this_run, client.remaining)
+    return pd.concat(rows, ignore_index=True)
+
+
+def attach_ids(odds: pd.DataFrame, hist: dict, day) -> pd.DataFrame:
+    games = hist["games"]
+    if "game_id" not in odds:
+        odds = odds_api.match_events(odds, games[pd.to_datetime(games.game_date) == pd.Timestamp(day)], hist["teams"])
+    is_prop = odds.market.str.startswith("player_")
+    today = games[pd.to_datetime(games.game_date) == pd.Timestamp(day)]
+    pool = live.roster_rows(games, hist["player_game_stats"], today)[["game_id", "player_id"]]   # no box score yet
+    props = odds_api.match_players(odds[is_prop], hist["players"], pool) if is_prop.any() else odds[is_prop]
+    odds = pd.concat([odds[~is_prop].assign(player_id=np.nan), props], ignore_index=True)
+    unmatched = odds.market.str.startswith("player_") & odds.player_id.isna()
+    if unmatched.any():
+        log.info("props with no player match (left out): %d rows, e.g. %s", int(unmatched.sum()),
+                 odds.player_name_raw[unmatched].drop_duplicates().head(5).tolist())
+    return odds[odds.game_id.notna() & ~unmatched]
+
+
+def outs_from_box(day) -> set:
+    """Offline only: who did not dress, from the real box score (the backtest's assumption)."""
+    ps = store.local_table("player_game_stats")
+    g = store.local_table("games")
+    ids = set(g.game_id[pd.to_datetime(g.game_date) == pd.Timestamp(day)])
+    dressed = ps[ps.game_id.isin(ids)]
+    return {"dressed": set(zip(dressed.team_id, dressed.player_id))}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--date", help="US Eastern date (default: today)")
+    ap.add_argument("--history", choices=["supabase", "local"], default="supabase")
+    ap.add_argument("--odds", choices=["api", "saved"], default="api")
+    ap.add_argument("--write", choices=["supabase", "json"], default="supabase")
+    ap.add_argument("--sims", type=int, default=10_000)
+    ap.add_argument("--max-credits", type=int, default=250, help="stop if a full odds pull would cost more")
+    ap.add_argument("--known-lineups", action="store_true",
+                    help="offline only: treat players missing from the real box score as out")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    t0 = time.time()
+    day = pd.Timestamp(args.date) if args.date else today_et()
+
+    sb = db.Supabase.from_env() if "supabase" in (args.history, args.write) else None
+    if args.history == "local":
+        hist = local_history(day)
+        added = {}
+    else:
+        hist = store.load(sb, config.LIVE_TRAIN_SEASONS + [config.LIVE_SEASON])
+        added = top_up(hist, day, nba_web.NbaWeb())
+
+    odds = saved_odds(day, hist) if args.odds == "saved" else live_odds(hist, day, args.max_credits)
+    odds = attach_ids(odds, hist, day) if len(odds) else odds
+
+    outs = set()
+    if args.known_lineups:
+        dressed = outs_from_box(day)["dressed"]
+        g = hist["games"][pd.to_datetime(hist["games"].game_date) == pd.Timestamp(day)]
+        roster = live.roster_rows(hist["games"], hist["player_game_stats"], g)
+        outs = {(t, p) for t, p in zip(roster.team_id, roster.player_id) if (t, p) not in dressed}
+
+    out = live.project_day(hist, day, odds, outs=outs, n_sims=args.sims)
+    if not out:
+        print(f"No scheduled games on {day.date()}.")
+        return 0
+    proj, pp = out["projections"], out["player_projections"]
+    flagged = proj[proj.flagged]
+    print(f"LIVE {day.date()}: {len(out['today'])} games, {out['lines']} lines, {len(proj):,} priced sides, "
+          f"{int(flagged.bookmaker.isin(['prizepicks', 'underdog']).sum())} pick'em at 55%+, "
+          f"{int((~flagged.bookmaker.isin(['prizepicks', 'underdog'])).sum())} flagged props, {time.time() - t0:.0f}s")
+
+    if args.write == "json":
+        LIVE_DIR.mkdir(parents=True, exist_ok=True)
+        path = LIVE_DIR / f"{day.date()}.json"
+        path.write_text(json.dumps({"projections": db.records(proj), "player_projections": db.records(pp),
+                                    "calibration": out["cals"]}, default=str), encoding="utf-8")
+        print(f"Wrote {path} (nothing sent to Supabase)")
+        return 0
+
+    if added:
+        sent = store.upload(sb, added)
+        log.info("history added to Supabase: %s", sent)
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    run_id = sb.start_run("live", pd.Timestamp.now(tz="UTC"), model_version="v2", code_version=commit or None,
+                          params={"sims": args.sims, "date": str(day.date())})
+    try:
+        sb.upsert("projections", proj.assign(run_id=run_id), on_conflict=db.PROJECTION_KEY)
+        sb.upsert("player_projections", pp.assign(run_id=run_id), on_conflict="run_id,game_id,player_id")
+        plays = flagged[~flagged.bookmaker.isin(["prizepicks", "underdog"])]
+        if len(plays):
+            sb.upsert("plays", plays.rename(columns={"market_price_decimal": "price_taken_decimal"})[
+                ["game_id", "market", "outcome", "player_id", "point", "bookmaker", "price_taken_decimal",
+                 "model_prob", "ev"]], on_conflict=db.PLAY_KEY, ignore_duplicates=True)   # first price stays
+        sb.finish_run(run_id, "ok")
+    except Exception as e:
+        sb.finish_run(run_id, "failed", notes=str(e)[:500])
+        raise
+    print(f"Written to Supabase: run {run_id}, {len(proj):,} projections, {len(plays)} plays logged")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

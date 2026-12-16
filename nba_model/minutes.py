@@ -43,11 +43,14 @@ PARAMS = dict(n_estimators=600, learning_rate=0.03, num_leaves=31, min_child_sam
 
 def build_dataset(games: pd.DataFrame, team_stats: pd.DataFrame, player_stats: pd.DataFrame,
                   team_feats: pd.DataFrame | None = None,
-                  player_feats: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Model rows for every box score row, with the target `minutes` attached."""
+                  player_feats: pd.DataFrame | None = None,
+                  missing: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Model rows for every box score row (or the rows in player_feats), with the target
+    `minutes` attached where known. `missing` overrides the missing-rotation counts (live:
+    from the injury report instead of the box score)."""
     tf = team_feats if team_feats is not None else F.team_features(games, team_stats)
     pf = player_feats if player_feats is not None else F.player_features(games, player_stats)
-    miss = F.missing_rotation(games, player_stats)
+    miss = missing if missing is not None else F.missing_rotation(games, player_stats)
 
     d = pf.merge(tf[["game_id", "team_id"] + [c for c in TEAM_INPUTS if c in tf]],
                  on=["game_id", "team_id"], how="left")

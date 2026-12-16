@@ -21,13 +21,12 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_model import backtest as B  # noqa: E402
-from nba_model import config, features, minutes, odds_api, ratings, sim, stats  # noqa: E402
+from nba_model import config, features, minutes, odds_api, pricing, ratings, sim, stats  # noqa: E402
 
 IN_DIR = config.DATA_DIR / "intermediate"
 OUT_DIR = config.BACKTEST_DIR
 log = logging.getLogger("backtest")
-GAME_MARKETS = ["h2h", "spreads", "totals"]
-CHUNK = 1500                      # player-games simulated at once (memory)
+GAME_MARKETS = pricing.GAME_MARKETS
 
 
 def load(season: str):
@@ -44,23 +43,7 @@ def load(season: str):
 
 def prop_calibrators(d: pd.DataFrame, season_of: pd.Series, markets: list[str], n: int) -> dict:
     """Per market, fitted on the last training season with models trained on the earlier ones."""
-    fit_s, chk_s = config.TRAIN_SEASONS[:-1], config.TRAIN_SEASONS[-1]
-    seas = d.game_id.map(season_of)
-    mm = minutes.MinutesModel().fit(d[seas.isin(fit_s)])
-    sm = stats.StatModel().fit(d[seas.isin(fit_s)])
-    full = d[seas == chk_s].copy()
-    full["cond"] = mm.predict_if_played(full)
-    c = full[(full.minutes > 0) & (full.l10_min_avg >= 15)].reset_index(drop=True)
-    rates = pd.DataFrame({s: sm.rate(c, s) for s in stats.STATS})
-    draws = sim.simulate_props(rates, c.cond.values, mm.sd(c.cond).values, sm.k, n=n, seed=11)
-    cals = {}
-    for m in markets:
-        parts = sim.COMBOS[m]
-        base = sum(c[f"l10_{s}_per36"].fillna(c[f"season_{s}_per36"]).fillna(0) for s in parts) / 36 * c.l10_min_avg
-        line = np.floor(base.values) + 0.5
-        p = sim.prop_probs(draws, np.arange(len(c)), m, line)[:, 0]
-        cals[m] = sim.Calibrator().fit(p, (sum(c[s] for s in parts).values > line).astype(float))
-    return cals
+    return pricing.prop_calibrators(d, season_of, config.TRAIN_SEASONS[:-1], config.TRAIN_SEASONS[-1], markets, n)
 
 
 def main() -> int:
@@ -107,19 +90,8 @@ def main() -> int:
     pos = pd.Series(np.arange(len(gb)), index=gb.game_id)
     log.info("games simulated: %d x %d (%.0fs)", len(gb), args.sims, time.time() - t0)
 
-    gl = dec[dec.market.isin(GAME_MARKETS)].copy()
-    gl = gl[gl.game_id.isin(pos.index)]
-    i = pos[gl.game_id].values
-    margin, total = h[i] - a[i], h[i] + a[i]
-    line = gl.line.values[:, None]
-    x = np.where((gl.market == "totals").values[:, None], total - line, margin + line)
-    p_a = (x > 0).mean(1)
-    p_push = (x == 0).mean(1)
-    is_ml = (gl.market == "h2h").values
-    p_a = np.where(is_ml, p_a + 0.5 * p_push, p_a)              # overtime decides a tied margin
-    p_push = np.where(is_ml, 0.0, p_push)
-    gl["p_a"], gl["p_push"], gl["p_b"] = p_a, p_push, 1 - p_a - p_push
-    del h, a, margin, total, x
+    gl = pricing.price_game_lines(dec[dec.market.isin(GAME_MARKETS)], h, a, pos)
+    del h, a
 
     # ---- props: minutes and stats trained on training seasons, frozen for the season
     d = stats.add_stat_targets(minutes.build_dataset(games, team, players, tf, pf), players)
@@ -131,33 +103,10 @@ def main() -> int:
     mm, sm = minutes.MinutesModel().fit(train), stats.StatModel().fit(train)
     full = d[seas == args.season].copy()
     full["cond"] = mm.predict_if_played(full)                   # team scaling on the full roster
-    full["p_play"] = mm.p_play(full)
-    full["min_sd"] = mm.sd(full.cond)
-    pmeans = full[["game_id", "player_id", "team_id", "cond", "min_sd", "p_play"]].copy()
-    for s_ in stats.STATS:
-        pmeans[f"{s_}_mean"] = sm.rate(full, s_) * full.cond
+    pmeans = pricing.player_means(full, mm, sm)
     pmeans.to_parquet(OUT_DIR / f"player_means_{args.season}.parquet", index=False)
-    pl = dec[dec.market.str.startswith("player_")].copy()
-    pl = pl.merge(full[["game_id", "player_id"]].assign(_row=np.arange(len(full))),
-                  on=["game_id", "player_id"], how="left")
-    pl = pl[pl._row.notna()]                                     # not in the box score: inactive, void
-    need = np.sort(pl._row.unique().astype(int))
-    rows = full.iloc[need]
-    p3 = np.zeros((len(pl), 3))
-    for start in range(0, len(need), CHUNK):
-        part = rows.iloc[start:start + CHUNK]
-        rates = pd.DataFrame({s: sm.rate(part, s) for s in stats.STATS})
-        draws = sim.simulate_props(rates, part.cond.values, mm.sd(part.cond).values, sm.k,
-                                   n=args.sims, seed=100 + start)
-        local = pd.Series(np.arange(len(part)), index=need[start:start + CHUNK])
-        sel = pl._row.astype(int).isin(local.index).values
-        for m in prop_markets:
-            s2 = sel & (pl.market == m).values
-            if s2.any():
-                raw = sim.prop_probs(draws, local[pl._row[s2].astype(int)].values, m, pl.line.values[s2])
-                p3[s2] = sim.calibrate_lines(raw, cals[m])
-    pl["p_a"], pl["p_push"], pl["p_b"] = p3[:, 0], p3[:, 1], p3[:, 2]
-    pl = pl.drop(columns="_row")
+    pl = pricing.price_prop_lines(dec[dec.market.str.startswith("player_")], full, mm, sm, cals, n=args.sims)
+    need = pl[["game_id", "player_id"]].drop_duplicates()
     log.info("props priced: %d lines for %d player-games (%.0fs)", len(pl), len(need), time.time() - t0)
 
     cand = pd.concat([gl, pl], ignore_index=True)
@@ -262,6 +211,9 @@ def main() -> int:
                             "w_model": bl.w_model, "w_market": bl.w_market, "bias": bl.bias})
     weights = pd.DataFrame(weights)
     weights.to_csv(OUT_DIR / f"blend_weights_{args.season}.csv", index=False)
+    # the rows behind the weights, for fitting the live weights (scripts/fit_live_params.py)
+    hist[["game_id", "market", "player_id", "line", "p_model_a", "mkt_a", "y"]].to_parquet(
+        OUT_DIR / f"blend_history_{args.season}.parquet", index=False)
     c2["model_only_a"] = pm
     c2["blend_a"] = blend_p
     c2.drop(columns=["month"]).to_parquet(OUT_DIR / f"projections_v2_{args.season}.parquet", index=False)

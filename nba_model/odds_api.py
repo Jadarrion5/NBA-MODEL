@@ -73,9 +73,10 @@ class OddsApiClient:
         self.cache_hits = 0
 
     # --- low level -------------------------------------------------------------
-    def _get(self, path: str, params: dict, cache_key: str, cost: int) -> dict | list:
-        cache = self.raw_dir / f"{cache_key}.json"
-        if cache.exists():
+    def _get(self, path: str, params: dict, cache_key: str | None, cost: int) -> dict | list:
+        """cache_key None: live prices, never cached."""
+        cache = self.raw_dir / f"{cache_key}.json" if cache_key else None
+        if cache is not None and cache.exists():
             self.cache_hits += 1
             return json.loads(cache.read_text(encoding="utf-8"))
 
@@ -94,10 +95,11 @@ class OddsApiClient:
                 self._read_headers(r)
                 if r.status_code == 200:
                     data = r.json()
-                    cache.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = cache.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(data), encoding="utf-8")
-                    tmp.replace(cache)
+                    if cache is not None:
+                        cache.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = cache.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(data), encoding="utf-8")
+                        tmp.replace(cache)
                     self.calls += 1
                     return data
                 if r.status_code in (401, 403):
@@ -139,6 +141,32 @@ class OddsApiClient:
         cost = 10 * len(markets) * region_units(regions, bookmakers)
         key = f"historical_event_odds/{event_id}/{iso.replace(':', '')}_{'-'.join(markets)}_{where}"
         return self._get(f"/historical/sports/{SPORT}/events/{event_id}/odds", params, key, cost)
+
+
+    # --- live (1 credit per market per region; the events list is free) -------------
+    def events(self) -> list:
+        """Upcoming NBA events (ids, teams, start times). Free."""
+        return self._get(f"/sports/{SPORT}/events", {"dateFormat": "iso"}, None, 0)
+
+    def live_odds(self, markets=GAME_MARKETS, bookmakers: list[str] | None = None, regions="us") -> list:
+        """Current prices for every upcoming NBA event, game markets."""
+        params, _ = _book_params(regions, bookmakers or DEFAULT_BOOKMAKERS)
+        params.update({"markets": ",".join(markets), "oddsFormat": "decimal", "dateFormat": "iso"})
+        cost = len(markets) * region_units(regions, bookmakers or DEFAULT_BOOKMAKERS)
+        return self._get(f"/sports/{SPORT}/odds", params, None, cost)
+
+    def live_event_odds(self, event_id: str, markets: list[str], bookmakers: list[str] | None = None,
+                        regions="us") -> dict:
+        """Current prices for one event (player props are only offered per event)."""
+        params, _ = _book_params(regions, bookmakers or DEFAULT_BOOKMAKERS)
+        params.update({"markets": ",".join(markets), "oddsFormat": "decimal", "dateFormat": "iso"})
+        cost = len(markets) * region_units(regions, bookmakers or DEFAULT_BOOKMAKERS)
+        return self._get(f"/sports/{SPORT}/events/{event_id}/odds", params, None, cost)
+
+
+def live_cost(n_events: int, game_markets: int = 3, prop_markets: int = len(PROP_MARKETS)) -> int:
+    """Credits for one full pull: game markets once, props per event (one region of 10 books)."""
+    return game_markets + n_events * prop_markets
 
 
 def region_units(regions: str = "us", bookmakers: list[str] | None = None) -> int:

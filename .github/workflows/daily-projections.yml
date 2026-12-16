@@ -1,0 +1,42 @@
+# Daily projections (DECISIONS 47 to 50). Started by Supabase pg_cron through workflow_dispatch;
+# GitHub's own schedule is a once-a-day backup in case pg_cron does not fire.
+# Secrets (repository settings, Actions): SUPABASE_URL, SUPABASE_SERVICE_KEY, ODDS_API_KEY.
+name: Daily projections
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "US Eastern date, YYYY-MM-DD (blank: today)"
+        required: false
+      sims:
+        description: "Simulations per game"
+        required: false
+        default: "10000"
+  schedule:
+    - cron: "0 16 * * *"        # 11:00 ET in winter (12:00 in summer)
+
+concurrency:
+  group: daily-projections
+  cancel-in-progress: false
+
+jobs:
+  project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Project today's games
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: |
+          python scripts/run_live.py \
+            ${{ inputs.date && format('--date {0}', inputs.date) || '' }} \
+            --sims ${{ inputs.sims || '10000' }}
