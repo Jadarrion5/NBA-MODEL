@@ -1,6 +1,6 @@
 {
-  "name": "NBA projections",
-  "short_name": "NBA Model",
+  "name": "Fullcourt NBA projections",
+  "short_name": "Fullcourt",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0b1016",
