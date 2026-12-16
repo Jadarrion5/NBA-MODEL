@@ -15,7 +15,7 @@ on:
         required: false
         default: "10000"
       mode:
-        description: "full: odds for every game. close: props for games tipping off within 60 minutes (closing lines)"
+        description: "full: odds for every game. close: props for games tipping off within 30 minutes (closing lines)"
         type: choice
         options: [full, close]
         default: full

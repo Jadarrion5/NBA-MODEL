@@ -10,8 +10,9 @@ the missing_* inputs. Then each team's predictions are scaled so the active
 players' minutes add up to the team's expected total (240, plus overtime on
 average), so the minutes freed by an absence always land on teammates.
 
-Not used as an input: whether the player starts tonight. It is only known from
-lineups shortly before tip-off, after the backtest's decision time.
+Whether the player starts tonight is not in INPUTS: it is only known from lineups
+shortly before tip-off, after the backtest's decision time. LineupMinutes adds it for
+the teams whose lineup is out (DECISIONS 58) and keeps the base model for the others.
 """
 
 from __future__ import annotations
@@ -77,8 +78,9 @@ class MinutesModel:
     use minutes-if-played; team totals and redistribution use expected minutes.
     """
 
-    def __init__(self, params: dict | None = None):
+    def __init__(self, params: dict | None = None, inputs: list[str] | None = None):
         self.params = {**PARAMS, **(params or {})}
+        self.inputs = inputs or INPUTS
         self.play_model: lgb.LGBMClassifier | None = None
         self.cond_model: lgb.LGBMRegressor | None = None
         self.team_minutes = TEAM_MINUTES
@@ -86,19 +88,23 @@ class MinutesModel:
 
     def fit(self, d: pd.DataFrame) -> "MinutesModel":
         played = d.minutes > 0
-        self.play_model = lgb.LGBMClassifier(**self.params).fit(d[INPUTS], played.astype(int))
-        self.cond_model = lgb.LGBMRegressor(**self.params).fit(d.loc[played, INPUTS], d.minutes[played])
+        self.play_model = lgb.LGBMClassifier(**self.params).fit(d[self.inputs], played.astype(int))
+        self.cond_model = lgb.LGBMRegressor(**self.params).fit(d.loc[played, self.inputs], d.minutes[played])
         self.team_minutes = float(d.groupby(["game_id", "team_id"]).minutes.sum().mean())
         cond = self.predict_if_played(d[played])
         self.resid_sd = (d.minutes[played] - cond).groupby(_bucket(cond)).std()
         return self
 
     def p_play(self, d: pd.DataFrame) -> pd.Series:
-        return pd.Series(self.play_model.predict_proba(d[INPUTS])[:, 1], index=d.index)
+        return pd.Series(self.play_model.predict_proba(d[self.inputs])[:, 1], index=d.index)
+
+    def _raw(self, d: pd.DataFrame):
+        cond = pd.Series(np.clip(self.cond_model.predict(d[self.inputs]), 0, 48), index=d.index)
+        return cond, self.p_play(d)
 
     def _parts(self, d: pd.DataFrame):
-        cond = pd.Series(np.clip(self.cond_model.predict(d[INPUTS]), 0, 48), index=d.index)
-        raw = self.p_play(d) * cond
+        cond, p = self._raw(d)
+        raw = p * cond
         team_sum = raw.groupby([d.game_id, d.team_id]).transform("sum")
         scale = (self.team_minutes / team_sum.where(team_sum > 0)).fillna(1.0)
         return raw, cond, scale
@@ -118,6 +124,38 @@ class MinutesModel:
     def sd(self, pred: pd.Series) -> pd.Series:
         """Spread of minutes-if-played around `pred` (from predict_if_played)."""
         return _bucket(pred).map(self.resid_sd).astype(float).fillna(float(self.resid_sd.mean()))
+
+
+STARTS = "starts_tonight"
+
+
+class LineupMinutes(MinutesModel):
+    """The base model plus one that also knows whether the player starts tonight (1 or 0).
+    Rows with starts_tonight set (a team whose lineup is out) use the second model, other
+    rows the base model; the team total scaling is the same. Spreads come from the base
+    model (a little wider, the safe side)."""
+
+    def fit(self, d: pd.DataFrame) -> "LineupMinutes":
+        super().fit(d)
+        self.start = MinutesModel(self.params, self.inputs + [STARTS]).fit(d.assign(**{STARTS: d.started.astype(float)}))
+        return self
+
+    def _known(self, d: pd.DataFrame) -> pd.Series:
+        return d[STARTS].notna() if STARTS in d else pd.Series(False, index=d.index)
+
+    def p_play(self, d: pd.DataFrame) -> pd.Series:
+        p, k = super().p_play(d), self._known(d)
+        if k.any():
+            p[k] = self.start.p_play(d[k])
+        return p
+
+    def _raw(self, d: pd.DataFrame):
+        cond, p = super()._raw(d)
+        k = self._known(d)
+        if k.any():
+            c2, p2 = self.start._raw(d[k])
+            cond[k], p[k] = c2, p2
+        return cond, p
 
 
 def _bucket(pred: pd.Series) -> pd.Series:

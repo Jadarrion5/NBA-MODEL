@@ -16,7 +16,7 @@ create extension if not exists pg_net;
 --    repository only, permission "Actions: Read and write".
 
 -- 2. Starts the workflow. mode 'full': odds for every game. mode 'close': props for the games
---    that tip off within 60 minutes, which become the closing lines for the tracker.
+--    that tip off within 30 minutes, which become the closing lines for the tracker.
 create or replace function public.start_projections(mode text default 'full') returns void
 language plpgsql security definer set search_path = public as $$
 begin
@@ -33,14 +33,14 @@ begin
   );
 end $$;
 
--- 3. Near tip-off: a close run only when a game tips off within the next 60 minutes, so no
+-- 3. Near tip-off: a close run only when a game tips off within the next 30 minutes, so no
 --    GitHub minutes or odds credits are used on hours without a tip-off.
 create or replace function public.start_close_if_tip_soon() returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if exists (select 1 from games
              where status = 'scheduled'
-               and tipoff_utc > now() and tipoff_utc <= now() + interval '60 minutes') then
+               and tipoff_utc > now() and tipoff_utc <= now() + interval '30 minutes') then
     perform public.start_projections('close');
   end if;
 end $$;
@@ -53,9 +53,10 @@ revoke execute on function public.start_close_if_tip_soon() from public, anon, a
 -- Full runs: 11:15 AM and 4:15 PM Eastern (after the morning and afternoon injury reports).
 select cron.schedule('nba-full-morning',   '15 16 * * *', $$ select public.start_projections('full') $$);
 select cron.schedule('nba-full-afternoon', '15 21 * * *', $$ select public.start_projections('full') $$);
--- Every hour at :45: a close run if a game tips off in the next hour (7:00 and 7:30 PM games
--- get the 6:45 run, 10:00 and 10:30 PM games the 9:45 run; weekend afternoon games too).
-select cron.schedule('nba-close-check', '45 * * * *', $$ select public.start_close_if_tip_soon() $$);
+-- Every 30 minutes (:15 and :45): a close run if a game tips off in the next 30 minutes, so
+-- each game gets one about 15 minutes before tip-off, after teams confirm their starters
+-- (about 30 minutes before): 7:00 PM games at 6:45, 7:30 PM games at 7:15 (DECISIONS 58).
+select cron.schedule('nba-close-check', '15,45 * * * *', $$ select public.start_close_if_tip_soon() $$);
 
 -- To check: select * from cron.job;  last runs: select * from cron.job_run_details order by start_time desc limit 10;
 -- GitHub's answer to each call: select * from net._http_response order by created desc limit 5;  (status 204 = started)

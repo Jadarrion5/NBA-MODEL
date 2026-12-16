@@ -90,12 +90,15 @@ def two_sided_lines(odds: pd.DataFrame) -> pd.DataFrame:
 
 
 def project_day(hist: dict, day, odds: pd.DataFrame, outs: set | None = None, extra: set | None = None,
+                starts: dict | None = None,
                 params: Params | None = None, n_sims: int = sim.N_SIMS,
                 train_seasons: list[str] | None = None) -> dict:
     """Projections for the scheduled games on `day`.
 
     odds: odds rows with game_id (and player_id for props), as from odds_api.parse_odds_response
     plus match_events / match_players. outs: {(team_id, player_id)} ruled out for the day.
+    starts: {(team_id, player_id): 1 or 0} for teams with a confirmed starting five; their
+    minutes come from the model that knows who starts (DECISIONS 58).
     Returns frames: projections, player_projections, game_means, roster.
     """
     day = pd.Timestamp(day).date()
@@ -152,7 +155,15 @@ def project_day(hist: dict, day, odds: pd.DataFrame, outs: set | None = None, ex
     d_today = minutes.build_dataset(games, team, players, tf, pf_today, missing=miss_today)
     seas = d.game_id.map(season_of)
     train = d[seas.isin(seasons)]
-    mm, sm = minutes.MinutesModel().fit(train), stats.StatModel().fit(train)
+    starts = {k: v for k, v in (starts or {}).items() if k in set(zip(avail.team_id, avail.player_id))}
+    if starts:
+        # teams with a confirmed lineup: starters 1, others 0; other teams keep the base model
+        known = {t for t, _ in starts}
+        key = list(zip(d_today.team_id, d_today.player_id))
+        d_today["starts_tonight"] = [starts.get(k, 0) if k[0] in known else np.nan for k in key]
+        log.info("confirmed lineups used for %d teams", len(known))
+    mm = (minutes.LineupMinutes() if starts else minutes.MinutesModel()).fit(train)
+    sm = stats.StatModel().fit(train)
     d_today["cond"] = mm.predict_if_played(d_today)
     pmeans = pricing.player_means(d_today, mm, sm)
 

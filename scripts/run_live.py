@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nba_model import config, db, history, injuries, live, nba_web, odds_api, settle, store  # noqa: E402
+from nba_model import config, db, history, injuries, lineups, live, nba_web, odds_api, settle, store  # noqa: E402
 
 log = logging.getLogger("run_live")
 ET = "America/New_York"
@@ -234,6 +234,28 @@ def injury_report(hist: dict, day, web: nba_web.NbaWeb) -> tuple[set, pd.DataFra
     return injuries.ruled_out(listed), rows
 
 
+def lineup_info(hist: dict, day) -> tuple[set, dict, pd.DataFrame]:
+    """From the NBA's daily lineups feed: players listed inactive, confirmed starts
+    {(team_id, player_id): 1 or 0}, and starter rows for the lineups table. Feed not out
+    yet or unreachable: nothing (logged), the run goes on without it."""
+    games = hist["games"]
+    today = games[pd.to_datetime(games.game_date) == pd.Timestamp(day)]
+    try:
+        lu = lineups.parse(lineups.fetch(day))
+    except Exception as e:                 # never stop the run for the lineups
+        log.warning("lineups feed failed (%s): going on without lineups", e)
+        return set(), {}, pd.DataFrame()
+    lu = lu[lu.game_id.isin(today.game_id)]
+    if lu.empty:
+        log.info("lineups: not published yet for %s", pd.Timestamp(day).date())
+        return set(), {}, pd.DataFrame()
+    starts = lineups.confirmed_starts(lu)
+    teams = lu.groupby("team_id").confirmed.all()
+    log.info("lineups: %d teams confirmed, %d projected, %d players inactive",
+             int(teams.sum()), int((~teams).sum()), int((~lu.active).sum()))
+    return lineups.inactive(lu), starts, lineups.table_rows(lu, set(hist["players"].player_id))
+
+
 def expected_back(hist: dict, day, odds: pd.DataFrame, inj_rows: pd.DataFrame) -> set:
     """{(team_id, player_id)} expected tonight though not seen in the team's last games: a book
     posts a prop for him, or the injury report lists him as Questionable, Probable or Available."""
@@ -275,7 +297,8 @@ def main() -> int:
     ap.add_argument("--mode", choices=["full", "close"], default="full",
                     help="full: odds for every game; close: props only for games tipping off within "
                          "--window minutes (closing lines), other games from stored odds")
-    ap.add_argument("--window", type=int, default=60, help="close mode: minutes ahead of tip-off")
+    ap.add_argument("--window", type=int, default=30,
+                    help="close mode: minutes ahead of tip-off (db/scheduler.sql checks every 30 minutes)")
     ap.add_argument("--skip-if-done", action="store_true",
                     help="exit if a full run already finished ok today (GitHub's backup schedule)")
     ap.add_argument("--known-lineups", action="store_true",
@@ -330,8 +353,12 @@ def main() -> int:
         roster = live.roster_rows(hist["games"], hist["player_game_stats"], g)
         outs = {(t, p) for t, p in zip(roster.team_id, roster.player_id) if (t, p) not in dressed}
 
-    extra = expected_back(hist, day, odds, inj_rows)
-    out = live.project_day(hist, day, odds, outs=outs, extra=extra, n_sims=args.sims)
+    starts, lineup_rows = {}, pd.DataFrame()
+    if args.history == "supabase":
+        inactive, starts, lineup_rows = lineup_info(hist, day)
+        outs |= inactive
+    extra = expected_back(hist, day, odds, inj_rows) | {k for k, v in starts.items() if v == 1}
+    out = live.project_day(hist, day, odds, outs=outs, extra=extra, starts=starts, n_sims=args.sims)
     if not out:
         print(f"No scheduled games on {day.date()}.")
         return 0
@@ -353,6 +380,8 @@ def main() -> int:
         sent = store.upload(sb, added)
         log.info("history added to Supabase: %s", sent)
     settle_pending(sb, hist)
+    if len(lineup_rows):
+        sb.upsert("lineups", lineup_rows, on_conflict="game_id,team_id,kind,source,as_of,slot", ignore_duplicates=True)
     if len(inj_rows):
         sb.upsert("injury_reports", inj_rows, on_conflict="report_at,game_id,team_id,player_name_raw",
                   ignore_duplicates=True)
