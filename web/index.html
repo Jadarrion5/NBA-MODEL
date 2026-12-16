@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Slatehouse · NBA projections</title>
+<title>Slatehouse</title>
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -47,7 +47,8 @@ button,select,input{font:inherit}
 /* ---------- court art (hero, header) ---------- */
 .court path,.court rect,.court circle.ln{fill:none;stroke:var(--court);stroke-width:2.2;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .court .ln{stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.6s var(--ease) forwards;animation-delay:calc(var(--d,0) * 120ms + 200ms)}
-.court .rim{fill:none;stroke:var(--acc);stroke-width:2.6}
+.court .rim,.court .acc{fill:none;stroke:var(--acc);stroke-width:2.6}
+#field{transition:opacity .9s var(--ease)}#field.out{opacity:0}
 .court .shot{fill:none;stroke:var(--acc);stroke-width:1.6;stroke-dasharray:2 7;stroke-linecap:round;opacity:.75}
 .court .mk{fill:var(--acc)}.court .ms{fill:none;stroke:var(--mute);stroke-width:1.6}
 .court .dot{transition:opacity 1.2s}
@@ -59,19 +60,21 @@ button,select,input{font:inherit}
   repeating-linear-gradient(90deg,transparent 0 46px,light-dark(rgb(150 100 50 / .06),rgb(255 255 255 / .012)) 46px 47px);
   transition:opacity .7s var(--ease),visibility 0s .7s}
 #stage.gone{opacity:0;visibility:hidden;pointer-events:none}
-#floor{position:absolute;right:-6vw;bottom:-14vh;width:min(980px,96vw);transform:perspective(1400px) rotateX(52deg) rotateZ(-8deg);transform-origin:50% 100%;transition:transform 1s var(--ease),opacity .8s}
+#floor{position:absolute;right:-4vw;bottom:-8vh;width:min(980px,58vw,125vh);transform:perspective(1400px) rotateX(52deg) rotateZ(-8deg);transform-origin:50% 100%;transition:transform 1s var(--ease),opacity .8s}
 #stage.gone #floor{transform:perspective(1400px) rotateX(30deg) rotateZ(0) scale(1.6);opacity:0}
-.panel{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:calc(84px + env(safe-area-inset-top)) max(24px,6vw) calc(28px + env(safe-area-inset-bottom));transition:transform .6s var(--ease),opacity .45s}
+.panel{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:safe center;overflow-y:auto;overscroll-behavior:contain;padding:calc(84px + env(safe-area-inset-top)) max(24px,6vw) calc(28px + env(safe-area-inset-bottom));transition:transform .6s var(--ease),opacity .45s}
 .panel>*{max-width:620px}
 .panel.off-l{transform:translateX(-12%);opacity:0;pointer-events:none}
 .panel.off-r{transform:translateX(12%);opacity:0;pointer-events:none}
 #stage.gone .panel{transform:translateY(-6%);opacity:0}
-.hero h1{font-size:clamp(54px,11vw,128px);text-transform:uppercase;line-height:.88;margin:14px 0 18px}
+.hero>.rise{max-width:780px}
+.hero h1{font-size:clamp(46px,min(11vw,10.5vh),112px);text-transform:uppercase;line-height:.88;margin:14px 0 18px}
 .hero h1 span{display:block;color:var(--acc)}
 .hero p.lead{font-size:clamp(17px,2.2vw,20px);max-width:34em;margin:0 0 26px}
 .rise>*{animation:rise .8s var(--ease) both}
 .rise>:nth-child(2){animation-delay:.08s}.rise>:nth-child(3){animation-delay:.16s}.rise>:nth-child(4){animation-delay:.24s}.rise>:nth-child(5){animation-delay:.32s}
 @keyframes rise{from{opacity:0;transform:translateY(18px)}}
+.covering{margin:16px 0 0;font-size:14px;color:var(--mute)}.covering b{color:var(--ink);font-weight:600}
 .facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin:28px 0 0;padding:0;list-style:none;font-size:14px;color:var(--mute)}
 .facts b{font-family:var(--display);font-size:24px;color:var(--ink);margin-right:6px;letter-spacing:.02em}
 .go{display:inline-flex;align-items:center;gap:12px;min-height:56px;padding:0 26px 0 30px;border:0;border-radius:var(--r);background:var(--acc);color:var(--acc-ink);font-family:var(--display);font-size:24px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;transition:transform .2s var(--ease),filter .2s}
@@ -87,7 +90,9 @@ button,select,input{font:inherit}
 .pass input{width:100%;min-height:54px;padding:0 16px;border-radius:var(--r);border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-size:18px;letter-spacing:.04em}
 .pass input:focus{border-color:var(--acc);outline:none}
 .link{background:none;border:0;color:var(--mute);padding:10px 0;cursor:pointer;justify-self:start;font-size:15px;text-decoration:underline;text-underline-offset:3px}
+@media (max-height:560px){.facts{display:none}.hero h1{margin:8px 0 12px}}
 @media (max-width:720px){
+  .hero h1{font-size:clamp(46px,13vw,90px)}
   #floor{right:-30vw;bottom:-6vh;width:150vw;transform:perspective(1100px) rotateX(58deg) rotateZ(-10deg)}
   .panel{justify-content:flex-start;padding-top:calc(max(13vh,84px) + env(safe-area-inset-top))}}
 
@@ -216,26 +221,25 @@ footer{padding:28px 0 44px}
 <body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="ball" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" style="fill:var(--acc)"/><path d="M1 16H31M16 1V31M6 5.5Q12.5 16 6 26.5M26 5.5Q19.5 16 26 26.5" fill="none" style="stroke:var(--bg)" stroke-width="2.2"/></symbol>
+  <symbol id="mark" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="6" style="fill:var(--acc)"/><path d="M8 10.5H24M8 16H19.5M8 21.5H15" fill="none" style="stroke:var(--bg)" stroke-width="3.2" stroke-linecap="round"/><circle cx="23.5" cy="21.5" r="2.4" style="fill:var(--bg)"/></symbol>
   <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <div id="stage">
   <svg id="floor" class="court" viewBox="-4 -4 508 478" aria-hidden="true">
-    <g class="half"></g>
-    <circle class="rim" cx="250" cy="52.5" r="7.5"/>
-    <g id="shots"></g>
+    <g id="field"></g>
   </svg>
 
-  <div class="brand stage-brand"><svg aria-hidden="true"><use href="#ball"/></svg>Slatehouse</div>
+  <div class="brand stage-brand"><svg aria-hidden="true"><use href="#mark"/></svg>Slatehouse</div>
 
   <div class="panel hero" id="hero">
     <div class="rise">
       <div class="eyebrow" id="hello">Private dashboard</div>
-      <h1>Tonight's slate <span>priced before tip-off</span></h1>
-      <p class="lead">Projections, fair odds and tracked plays for every NBA game. Updated through the day, then once more as starting lineups lock.</p>
+      <h1>Tonight's slate <span>priced before lock</span></h1>
+      <p class="lead">Projections, fair odds and tracked plays for every game on the slate. Updated through the day, then once more as starting lineups lock.</p>
       <div><button class="go" id="go" type="button">Enter <svg aria-hidden="true"><use href="#arrow"/></svg></button></div>
       <ul class="facts"><li><b>10,000</b>sims a game</li><li><b>11</b>prop markets</li><li><b>CLV</b>on every play</li></ul>
+      <p class="covering" id="covering"></p>
     </div>
     <p class="status" id="hero-status" role="status" aria-live="polite"></p>
   </div>
@@ -276,7 +280,7 @@ footer{padding:28px 0 44px}
   <svg class="art court" viewBox="-4 -4 508 478" aria-hidden="true"><g class="half"></g></svg>
   <div class="wrap">
     <div class="bar">
-      <div class="who"><a class="brand" href="/" id="home" aria-label="Slatehouse, back to the welcome screen"><svg aria-hidden="true"><use href="#ball"/></svg>Slatehouse</a><span class="sport-tag" id="sport-tag">NBA</span></div>
+      <div class="who"><a class="brand" href="/" id="home" aria-label="Slatehouse, back to the welcome screen"><svg aria-hidden="true"><use href="#mark"/></svg>Slatehouse</a><span class="sport-tag" id="sport-tag">NBA</span></div>
       <div class="tools"><button class="chip" id="theme" type="button"></button><button class="chip" id="signout" type="button" hidden>Sign out</button></div>
     </div>
     <div class="top"><div class="eyebrow" id="dateline"></div><h1 id="title">Tonight's slate</h1><p id="subtitle" class="mute"></p></div>
@@ -396,43 +400,34 @@ const COURT = `<rect class="ln" pathLength="1" x="0" y="0" width="500" height="4
 <path class="ln" pathLength="1" d="M190 470A60 60 0 0 1 310 470" style="--d:5"/>`;
 document.querySelectorAll('svg .half').forEach(g => g.innerHTML = COURT);
 
-// ---------- welcome: shots on the floor ----------
-// A ball arcs from a spot on the floor to the rim and leaves a shot-chart mark: filled for a make, ring for a miss.
-const RIM = [250, 52.5];
-const SPOTS = [[40, 60], [460, 70], [250, 300], [120, 250], [380, 250], [175, 150], [325, 140], [250, 200], [70, 190], [430, 200]];
-let shotRun = 0;
-function shots() {
-  if (still) return;
-  const run = ++shotRun;
-  const g = $('shots'), NS = 'http://www.w3.org/2000/svg';
-  const el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+// ---------- welcome: the fields ----------
+// The welcome screen is for every sport, so it draws one field at a time: court, gridiron, diamond.
+// Same line style and draw-in as the NBA header art; the accent marks the goal of each game.
+const L = (d, n, extra = '') => `<path class="ln" pathLength="1" d="${d}" style="--d:${n}"${extra}/>`;
+const yards = (() => { let d = ''; for (let y = 78; y < 470; y += 8) if ((y - 70) % 40) d += `M196 ${y}H204M296 ${y}H304M0 ${y}H8M492 ${y}H500`; return d; })();
+const FIELDS = [
+  COURT + '<circle class="acc" cx="250" cy="52.5" r="7.5"/>',
+  L('M0 0H500V470H0Z', 0) + L('M0 70H500', 1) + L([110, 150, 190, 230, 270, 310, 350, 390, 430].map(y => `M0 ${y}H500`).join(''), 2)
+    + L(yards, 3, ';opacity:.7') + '<path class="acc" d="M222 30V8H278V30M250 30V48"/>',
+  L('M250 30L0 280M250 30L500 280', 0) + L('M0 280A353.6 353.6 0 0 0 500 280', 1)
+    + L('M109.5 170.5A148 148 0 0 0 390.5 170.5', 2) + L('M250 30L349 129L250 228L151 129Z', 3)
+    + '<circle class="ln" pathLength="1" cx="250" cy="124" r="14" style="--d:4"/><circle class="ln" pathLength="1" cx="250" cy="30" r="22" style="--d:4"/>'
+    + '<path class="acc" d="M250 24L256 30L250 36L244 30Z"/>',
+];
+let fieldRun = 0;
+function fields() {
+  const run = ++fieldRun, g = $('field');
   let k = 0;
-  async function one() {
-    if (run !== shotRun || $('stage').classList.contains('gone')) return;
-    const [x0, y0] = SPOTS[k++ % SPOTS.length].map(v => v + (Math.random() - .5) * 26);
-    const mx = (x0 + RIM[0]) / 2, my = (y0 + RIM[1]) / 2;
-    const cx = mx + (y0 - RIM[1]) * .18, cy = my - Math.abs(x0 - RIM[0]) * .1 - 40;   // bend the path a little
-    const trail = el('path', {class: 'shot', d: `M${x0} ${y0}Q${cx} ${cy} ${RIM[0]} ${RIM[1]}`});
-    const ball = el('g', {}); ball.append(el('circle', {r: 9, class: 'mk'}),
-      el('path', {d: 'M-9 0H9M0-9V9M-6-6.5Q0 0-6 6.5M6-6.5Q0 0 6 6.5', stroke: 'rgb(0 0 0 / .45)', 'stroke-width': 1.3, fill: 'none'}));
-    g.append(trail, ball);
-    const T = 1300, t0 = performance.now();
-    await new Promise(done => requestAnimationFrame(function f(now) {
-      const t = Math.min(1, (now - t0) / T), u = 1 - t;
-      const x = u * u * x0 + 2 * u * t * cx + t * t * RIM[0], y = u * u * y0 + 2 * u * t * cy + t * t * RIM[1];
-      const s = 1 + Math.sin(Math.PI * t) * .9;                                        // height of the arc
-      ball.setAttribute('transform', `translate(${x} ${y}) scale(${s}) rotate(${t * 540})`);
-      t < 1 ? requestAnimationFrame(f) : done();
-    }));
-    ball.remove(); trail.style.transition = 'opacity .6s'; trail.style.opacity = 0; setTimeout(() => trail.remove(), 700);
-    const make = Math.random() < .56;
-    const dot = make ? el('circle', {class: 'dot mk', cx: x0, cy: y0, r: 6}) : el('circle', {class: 'dot ms', cx: x0, cy: y0, r: 6});
-    g.append(dot);
-    setTimeout(() => { dot.style.opacity = 0; setTimeout(() => dot.remove(), 1300); }, 9000);
-    await wait(900);
-    one();
-  }
-  setTimeout(one, 1500);
+  const draw = () => { g.innerHTML = FIELDS[k % FIELDS.length]; g.classList.remove('out'); };
+  draw();
+  if (still) return;
+  (function next() {
+    setTimeout(() => {
+      if (run !== fieldRun || $('stage').classList.contains('gone')) return;
+      g.classList.add('out');
+      setTimeout(() => { if (run !== fieldRun) return; k++; draw(); next(); }, 900);
+    }, 7000);
+  })();
 }
 
 // ---------- data ----------
@@ -663,6 +658,7 @@ const LIVE = SPORTS.filter(x => x.live);
 const PICK = LIVE.length > 1 || params.has('picker');
 const sportFromPath = () => LIVE.find(x => location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] === x.id);
 let sport = sportFromPath() || LIVE[0];
+$('covering').innerHTML = 'Now covering <b>' + LIVE.map(x => esc(x.name)).join(', ') + '</b>';
 $('sports').innerHTML = LIVE.map(x => `<button class="sport" type="button" data-id="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.note)}</span></button>`).join('');
 const visiblePanel = () => ['hero', 'pass', 'pick'].find(id => !$(id).hidden && !$(id).classList.contains('off-l') && !$(id).classList.contains('off-r')) || 'hero';
 function choose(btn) {
@@ -670,7 +666,7 @@ function choose(btn) {
   go(sport, btn);
 }
 function go(x, btn) {
-  sport = x; $('sport-tag').textContent = x.name;
+  sport = x; $('sport-tag').textContent = x.name; document.title = 'Slatehouse · ' + x.name;
   const path = '/' + x.id;
   if (location.pathname.replace(/\/+$/, '') !== path) history.pushState(null, '', path + location.search + location.hash);
   enter(btn);
@@ -701,10 +697,10 @@ function toHero(e, push = true) {
   if (e) e.preventDefault();
   if (push && location.pathname !== '/') history.pushState(null, '', '/' + location.search);
   $('stage').hidden = false; $('pass').hidden = true; $('pick').hidden = true; $('pick').classList.add('off-r'); $('hero').hidden = false; $('hero').classList.remove('off-l', 'off-r');
-  $('shots').innerHTML = ''; $('floor').querySelector('.half').innerHTML = COURT;      // draw the court again
+  document.title = 'Slatehouse';
   requestAnimationFrame(() => requestAnimationFrame(() => $('stage').classList.remove('gone')));
   setTimeout(() => { $('app').hidden = true; $('app').classList.remove('arrive'); scrollTo(0, 0); }, 700);
-  shots(); $('go').focus({preventScroll: true});
+  fields(); $('go').focus({preventScroll: true});
 }
 $('home').addEventListener('click', toHero);
 async function enter(btn) {
@@ -757,7 +753,7 @@ ready = new Promise((resolve, reject) => {
 });
 ready.catch(() => {});
 if (dataP) dataP.catch(() => {});
-shots();
+fields();
 })();
 </script>
 </body>
