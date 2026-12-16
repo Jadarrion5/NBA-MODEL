@@ -1,7 +1,7 @@
 {
-  "name": "Fullcourt NBA projections",
-  "short_name": "Fullcourt",
-  "start_url": "./",
+  "name": "Slatehouse",
+  "short_name": "Slatehouse",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#0b1016",
   "theme_color": "#0b1016",

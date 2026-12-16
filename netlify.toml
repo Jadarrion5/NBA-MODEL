@@ -10,3 +10,15 @@
   [headers.values]
     X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"
+
+# One site, one section per sport: /nba (later /nfl, /mlb...) is served by the same page,
+# which reads the sport from the address. Add a pair of lines for each new sport.
+[[redirects]]
+  from = "/nba"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/nba/*"
+  to = "/index.html"
+  status = 200

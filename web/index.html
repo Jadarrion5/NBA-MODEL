@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Fullcourt · NBA projections</title>
+<title>Slatehouse · NBA projections</title>
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Fullcourt">
+<meta name="apple-mobile-web-app-title" content="Slatehouse">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b1016" id="theme-color">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Big+Shoulders+Display:wght@700;800;900&display=swap" rel="stylesheet">
@@ -81,7 +81,7 @@ button,select,input{font:inherit}
 .go[aria-busy=true] svg{animation:spin .8s linear infinite}
 .status{min-height:1.4em;margin:14px 0 0;font-size:15px;color:var(--mute)}
 .status.err{color:var(--neg)}
-.pass h2{font-size:clamp(44px,8vw,80px);text-transform:uppercase;margin:12px 0 10px}
+.pass h2,.pick h2{font-size:clamp(44px,8vw,80px);text-transform:uppercase;margin:12px 0 10px}
 .pass form{display:grid;gap:12px;width:min(100%,420px)}
 .pass label{font-size:14px;font-weight:600}
 .pass input{width:100%;min-height:54px;padding:0 16px;border-radius:var(--r);border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-size:18px;letter-spacing:.04em}
@@ -103,6 +103,13 @@ header{position:relative;overflow:hidden;background:var(--bg2);padding:calc(22px
 .brand{display:inline-flex;align-items:center;gap:9px;color:var(--ink);text-decoration:none;font-family:var(--display);font-weight:900;font-size:24px;line-height:1;letter-spacing:.08em;text-transform:uppercase}
 .brand svg{width:28px;height:28px;flex:none}
 a.brand{border-radius:var(--r);transition:opacity .2s}a.brand:hover{opacity:.8}
+.who{display:flex;align-items:center;gap:12px}
+.sport-tag{padding:3px 9px 2px;border:1.5px solid var(--acc);border-radius:var(--r);color:var(--acc);font-family:var(--display);font-weight:800;font-size:16px;letter-spacing:.1em;line-height:1.2}
+.sports{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:20px;width:min(100%,620px)}
+.sport{display:grid;gap:4px;text-align:left;padding:18px 18px 16px;border:1.5px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--ink);cursor:pointer;transition:border-color .2s,transform .2s var(--ease)}
+.sport:hover{border-color:var(--acc);transform:translateY(-2px)}
+.sport b{font-family:var(--display);font-size:44px;font-weight:900;line-height:.95;letter-spacing:.04em}
+.sport span{font-size:14px;color:var(--mute)}
 .stage-brand{position:absolute;z-index:2;top:calc(22px + env(safe-area-inset-top));left:max(24px,6vw)}
 .bar{position:relative;display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
 header .art{position:absolute;right:-60px;top:-40px;width:520px;opacity:.7;pointer-events:none}
@@ -220,7 +227,7 @@ footer{padding:28px 0 44px}
     <g id="shots"></g>
   </svg>
 
-  <div class="brand stage-brand"><svg aria-hidden="true"><use href="#ball"/></svg>Fullcourt</div>
+  <div class="brand stage-brand"><svg aria-hidden="true"><use href="#ball"/></svg>Slatehouse</div>
 
   <div class="panel hero" id="hero">
     <div class="rise">
@@ -231,6 +238,15 @@ footer{padding:28px 0 44px}
       <ul class="facts"><li><b>10,000</b>sims a game</li><li><b>11</b>prop markets</li><li><b>CLV</b>on every play</li></ul>
     </div>
     <p class="status" id="hero-status" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="panel pick off-r" id="pick" hidden>
+    <div>
+      <div class="eyebrow">Choose a sport</div>
+      <h2>Pick your slate</h2>
+      <div class="sports" id="sports"></div>
+      <button class="link" type="button" id="pick-back" style="margin-top:14px">Back</button>
+    </div>
   </div>
 
   <div class="panel pass off-r" id="pass" hidden>
@@ -251,7 +267,7 @@ footer{padding:28px 0 44px}
 </div>
 
 <div id="loading" role="alert" hidden>
-  <h1>Fullcourt</h1>
+  <h1>Slatehouse</h1>
   <p class="mute" id="loading-msg" style="margin:0"></p>
 </div>
 
@@ -260,7 +276,7 @@ footer{padding:28px 0 44px}
   <svg class="art court" viewBox="-4 -4 508 478" aria-hidden="true"><g class="half"></g></svg>
   <div class="wrap">
     <div class="bar">
-      <a class="brand" href="./" id="home" aria-label="Fullcourt, back to the welcome screen"><svg aria-hidden="true"><use href="#ball"/></svg>Fullcourt</a>
+      <div class="who"><a class="brand" href="/" id="home" aria-label="Slatehouse, back to the welcome screen"><svg aria-hidden="true"><use href="#ball"/></svg>Slatehouse</a><span class="sport-tag" id="sport-tag">NBA</span></div>
       <div class="tools"><button class="chip" id="theme" type="button"></button><button class="chip" id="signout" type="button" hidden>Sign out</button></div>
     </div>
     <div class="top"><div class="eyebrow" id="dateline"></div><h1 id="title">Tonight's slate</h1><p id="subtitle" class="mute"></p></div>
@@ -331,7 +347,7 @@ footer{padding:28px 0 44px}
 <footer><div class="wrap mute" id="foot"></div></footer>
 </div>
 
-<script src="config.js"></script>
+<script src="/config.js"></script>
 <script>
 (() => {
 const CFG = window.NBA_CONFIG || {};
@@ -421,7 +437,7 @@ function shots() {
 
 // ---------- data ----------
 async function loadDemo() {
-  const r = await fetch('demo-data.json', {cache: 'no-store'});
+  const r = await fetch('/demo-data.json', {cache: 'no-store'});
   if (!r.ok) throw new Error('demo-data.json not found');
   return r.json();
 }
@@ -630,7 +646,7 @@ tabs.forEach(b => b.addEventListener('click', () => {
   const v = b.dataset.v;
   if (document.startViewTransition && !still) document.startViewTransition(() => show(v)); else show(v);
   b.scrollIntoView({block: 'nearest', inline: 'nearest'});
-  try { history.replaceState(null, '', location.search + '#' + v); } catch (e) {}
+  try { history.replaceState(null, '', location.pathname + location.search + '#' + v); } catch (e) {}
 }));
 const fromHash = () => { const h = location.hash.slice(1); if (views.includes(h)) show(h); };
 addEventListener('hashchange', fromHash);
@@ -640,6 +656,31 @@ addEventListener('resize', moveInd);
 // The welcome screen shows on every visit. Signed-in devices load the data behind it, so Enter
 // goes straight in; others go to the passphrase.
 let ready, signedIn = false, dataP = null;
+// Sports on this site. Each has its own section at /<id> (netlify.toml sends those addresses
+// to this page). The chooser shows only when more than one is live; ?picker previews it.
+const SPORTS = [{id: 'nba', name: 'NBA', note: 'Projections, props and pick\'em', live: true}];
+const LIVE = SPORTS.filter(x => x.live);
+const PICK = LIVE.length > 1 || params.has('picker');
+const sportFromPath = () => LIVE.find(x => location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] === x.id);
+let sport = sportFromPath() || LIVE[0];
+$('sports').innerHTML = LIVE.map(x => `<button class="sport" type="button" data-id="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.note)}</span></button>`).join('');
+const visiblePanel = () => ['hero', 'pass', 'pick'].find(id => !$(id).hidden && !$(id).classList.contains('off-l') && !$(id).classList.contains('off-r')) || 'hero';
+function choose(btn) {
+  if (PICK && !sportFromPath()) { panel('pick', visiblePanel(), false); return; }
+  go(sport, btn);
+}
+function go(x, btn) {
+  sport = x; $('sport-tag').textContent = x.name;
+  const path = '/' + x.id;
+  if (location.pathname.replace(/\/+$/, '') !== path) history.pushState(null, '', path + location.search + location.hash);
+  enter(btn);
+}
+$('sports').addEventListener('click', e => { const b = e.target.closest('.sport'); if (b) go(LIVE.find(x => x.id === b.dataset.id), b); });
+$('pick-back').addEventListener('click', () => panel('hero', 'pick', true));
+addEventListener('popstate', () => {
+  if (sportFromPath() && signedIn) { if ($('app').hidden) go(sportFromPath(), $('go')); }
+  else if ($('app').hidden === false) toHero(null, false);
+});
 const busy = (btn, on) => btn.setAttribute('aria-busy', on ? 'true' : 'false');
 function panel(show, hide, back) {
   $(show).hidden = false;
@@ -656,9 +697,10 @@ function toPass() {
   setTimeout(() => (CFG.loginEmail ? $('password') : $('email')).focus({preventScroll: true}), 350);
 }
 let rendered = false;
-function toHero(e) {
+function toHero(e, push = true) {
   if (e) e.preventDefault();
-  $('stage').hidden = false; $('pass').hidden = true; $('hero').hidden = false; $('hero').classList.remove('off-l', 'off-r');
+  if (push && location.pathname !== '/') history.pushState(null, '', '/' + location.search);
+  $('stage').hidden = false; $('pass').hidden = true; $('pick').hidden = true; $('pick').classList.add('off-r'); $('hero').hidden = false; $('hero').classList.remove('off-l', 'off-r');
   $('shots').innerHTML = ''; $('floor').querySelector('.half').innerHTML = COURT;      // draw the court again
   requestAnimationFrame(() => requestAnimationFrame(() => $('stage').classList.remove('gone')));
   setTimeout(() => { $('app').hidden = true; $('app').classList.remove('arrive'); scrollTo(0, 0); }, 700);
@@ -678,7 +720,7 @@ $('go').addEventListener('click', async () => {
   busy($('go'), true);
   try { await ready; } catch (err) { busy($('go'), false); return; }
   busy($('go'), false);
-  signedIn ? enter($('go')) : toPass();
+  signedIn ? choose($('go')) : toPass();
 });
 $('back').addEventListener('click', () => { $('login-err').textContent = ''; panel('hero', 'pass', true); });
 $('login-form').addEventListener('submit', async e => {
@@ -690,7 +732,7 @@ $('login-form').addEventListener('submit', async e => {
       ? 'That passphrase did not work.' : 'Sign-in failed: ' + error.message;
     return;
   }
-  signedIn = true; $('signout').hidden = false; dataP = loadLive(); enter($('login-go'));
+  signedIn = true; $('signout').hidden = false; dataP = loadLive(); choose($('login-go'));
 });
 function failed(err) {
   $('stage').hidden = true; $('app').hidden = true; $('loading').hidden = false;

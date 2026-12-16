@@ -31,7 +31,13 @@ GitHub: the repository, then **Actions**, then **Daily projections**.
 
 ## 2. The dashboard
 
-Open your Netlify address and enter the passphrase. The device stays signed in.
+The site is **Slatehouse**: https://slatehouse.netlify.app. It is one site for every
+sport you add: the welcome screen, passphrase and address stay the same, and each sport
+has its own section (NBA is at /nba). Once a second sport is live, a "Pick your slate"
+screen appears after the passphrase. Tap Slatehouse at the top left of any page to go back
+to the welcome screen.
+
+Open the address and enter the passphrase. The device stays signed in.
 On iPhone: open it in Safari, tap **Share**, then **Add to Home Screen**.
 
 | Tab | Shows |
@@ -166,6 +172,7 @@ Copy `.env.example` to `.env` and fill in the keys. Useful commands:
 
 ```
 python scripts/run_live.py --odds stored --write json   # today's projections to data/live/, nothing sent
+python scripts/serve_web.py                             # the dashboard at http://127.0.0.1:8765 (/?demo for sample data)
 python scripts/build_history.py                         # download the game history to data/ (first time)
 python scripts/sync_history.py                          # count what would be uploaded to Supabase (dry run)
 python scripts/backtest.py                              # the 2025-26 backtest (needs the history and saved odds)
@@ -176,6 +183,6 @@ python scripts/backtest.py                              # the 2025-26 backtest (
 | `nba_model/` | The engine: data, features, models, simulation, pricing, database |
 | `scripts/` | Entry points: daily run, backtest, history, training checks |
 | `db/` | Database tables (`schema.sql`) and the schedule (`scheduler.sql`) |
-| `web/` | The dashboard (one page, no build step) |
+| `web/` | The Slatehouse site (one page, no build step). A new sport: add it to `SPORTS` in `web/index.html`, its two lines in `netlify.toml` and in `scripts/serve_web.py` |
 | `reports/` | The backtest report |
 | `tests/` | Tests, with saved real files (injury report, lineups, box scores) |
