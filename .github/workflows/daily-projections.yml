@@ -1,5 +1,6 @@
-# Daily projections (DECISIONS 47 to 50). Started by Supabase pg_cron through workflow_dispatch;
-# GitHub's own schedule is a once-a-day backup in case pg_cron does not fire.
+# Daily projections (DECISIONS 47 to 50, 56). Started by Supabase pg_cron through workflow_dispatch
+# (db/scheduler.sql): full runs in the morning and afternoon, close runs before each tip-off.
+# GitHub's own schedule is a once-a-day backup that skips itself when a full run already finished.
 # Secrets (repository settings, Actions): SUPABASE_URL, SUPABASE_SERVICE_KEY, ODDS_API_KEY.
 name: Daily projections
 
@@ -13,13 +14,18 @@ on:
         description: "Simulations per game"
         required: false
         default: "10000"
+      mode:
+        description: "full: odds for every game. close: props for games tipping off within 60 minutes (closing lines)"
+        type: choice
+        options: [full, close]
+        default: full
       odds:
         description: "api: new odds pull (credits). stored: reuse the day's last pull (free, for a rerun)"
         type: choice
         options: [api, stored]
         default: api
   schedule:
-    - cron: "0 16 * * *"        # 11:00 ET in winter (12:00 in summer)
+    - cron: "30 17 * * *"       # 12:30 ET in winter: backup only, skipped if the 11:15 run worked
 
 concurrency:
   group: daily-projections
@@ -45,4 +51,6 @@ jobs:
           python scripts/run_live.py \
             ${{ inputs.date && format('--date {0}', inputs.date) || '' }} \
             --sims ${{ inputs.sims || '10000' }} \
-            --odds ${{ inputs.odds || 'api' }}
+            --odds ${{ inputs.odds || 'api' }} \
+            --mode ${{ inputs.mode || 'full' }} \
+            ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}

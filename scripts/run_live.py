@@ -95,7 +95,16 @@ def saved_odds(day, hist: dict) -> pd.DataFrame:
     return o
 
 
-def live_odds(hist: dict, day, max_credits: int) -> pd.DataFrame:
+def soon_events(events: pd.DataFrame, window_min: int) -> pd.DataFrame:
+    """Events that tip off in the next `window_min` minutes."""
+    now = pd.Timestamp.now(tz="UTC")
+    start = pd.to_datetime(events.commence_time, utc=True)
+    return events[(start > now) & (start <= now + pd.Timedelta(minutes=window_min))]
+
+
+def live_odds(hist: dict, day, max_credits: int, window_min: int | None = None) -> pd.DataFrame:
+    """Game lines for every event and props per event. window_min: props only for the games
+    tipping off within that many minutes (the near-tip pull that becomes the closing line)."""
     client = odds_api.OddsApiClient()
     games = hist["games"]
     today = games[pd.to_datetime(games.game_date) == pd.Timestamp(day)]
@@ -105,6 +114,8 @@ def live_odds(hist: dict, day, max_credits: int) -> pd.DataFrame:
     events["commence_time"] = pd.to_datetime(events.commence_time, utc=True)
     ev = odds_api.match_events(events.rename(columns={"id": "event_id"}), today, hist["teams"])
     ev = ev[ev.game_id.notna()]
+    if window_min is not None:
+        ev = soon_events(ev, window_min)
     cost = odds_api.live_cost(len(ev))
     if cost > max_credits:
         raise SystemExit(f"a full pull costs about {cost} credits, above --max-credits {max_credits}. Stopped.")
@@ -117,14 +128,15 @@ def live_odds(hist: dict, day, max_credits: int) -> pd.DataFrame:
 
 
 def stored_odds(sb: db.Supabase, hist: dict, day) -> pd.DataFrame:
-    """The latest odds pull for the day's games already in odds_snapshots (no credits used)."""
+    """The latest stored odds for the day's games, per game and market (no credits used)."""
     games = hist["games"]
     today = games[pd.to_datetime(games.game_date) == pd.Timestamp(day)]
     rows = pd.DataFrame(sb.select("odds_snapshots", ",".join(SNAPSHOT_COLS), game_id=in_list(today.game_id)))
     if rows.empty:
         raise SystemExit(f"no stored odds for {pd.Timestamp(day).date()}: run with --odds api")
     rows["snapshot_at"] = pd.to_datetime(rows.snapshot_at, utc=True)
-    rows = rows[rows.snapshot_at == rows.snapshot_at.max()]
+    # latest pull per game and market: a near-tip pull refreshes props for some games only
+    rows = rows[rows.snapshot_at == rows.groupby(["game_id", "market"]).snapshot_at.transform("max")]
     names = {tid: name for name, tid in odds_api.odds_team_names(hist["teams"]).items()}
     home = today.set_index("game_id").home_team_id.map(names)
     log.info("odds: %d stored rows from %s (no credits used)", len(rows), rows.snapshot_at.max())
@@ -244,6 +256,13 @@ def expected_back(hist: dict, day, odds: pd.DataFrame, inj_rows: pd.DataFrame) -
     return extra
 
 
+def full_run_today(sb: db.Supabase, day) -> bool:
+    runs = sb.select("model_runs", "params", run_kind="eq.live", status="eq.ok",
+                     started_at=f"gte.{(pd.Timestamp(day) - pd.Timedelta(hours=12)).isoformat()}Z")
+    return any((r.get("params") or {}).get("date") == str(pd.Timestamp(day).date()) and
+               (r.get("params") or {}).get("mode", "full") == "full" for r in runs)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--date", help="US Eastern date (default: today)")
@@ -253,6 +272,12 @@ def main() -> int:
     ap.add_argument("--write", choices=["supabase", "json"], default="supabase")
     ap.add_argument("--sims", type=int, default=10_000)
     ap.add_argument("--max-credits", type=int, default=250, help="stop if a full odds pull would cost more")
+    ap.add_argument("--mode", choices=["full", "close"], default="full",
+                    help="full: odds for every game; close: props only for games tipping off within "
+                         "--window minutes (closing lines), other games from stored odds")
+    ap.add_argument("--window", type=int, default=60, help="close mode: minutes ahead of tip-off")
+    ap.add_argument("--skip-if-done", action="store_true",
+                    help="exit if a full run already finished ok today (GitHub's backup schedule)")
     ap.add_argument("--known-lineups", action="store_true",
                     help="offline only: treat players missing from the real box score as out")
     args = ap.parse_args()
@@ -261,6 +286,16 @@ def main() -> int:
     day = pd.Timestamp(args.date) if args.date else today_et()
 
     sb = db.Supabase.from_env() if "supabase" in (args.history, args.write) else None
+    if args.mode == "close":
+        if args.odds != "api" or args.write != "supabase":
+            raise SystemExit("--mode close needs --odds api and --write supabase")
+        events = pd.DataFrame(odds_api.OddsApiClient().events())   # free
+        if events.empty or soon_events(events, args.window).empty:
+            print(f"No game tips off in the next {args.window} minutes: nothing to do (no credits used).")
+            return 0
+    if args.skip_if_done and full_run_today(sb, day):
+        print(f"A full run already finished today ({day.date()}): skipped.")
+        return 0
     if args.history == "local":
         hist = local_history(day)
         added = {}
@@ -271,7 +306,8 @@ def main() -> int:
     if args.odds == "stored":
         odds = stored_odds(sb, hist, day)
     else:
-        odds = saved_odds(day, hist) if args.odds == "saved" else live_odds(hist, day, args.max_credits)
+        odds = (saved_odds(day, hist) if args.odds == "saved" else
+                live_odds(hist, day, args.max_credits, args.window if args.mode == "close" else None))
         odds = attach_ids(odds, hist, day) if len(odds) else odds
         if args.write == "supabase" and len(odds):
             # store the pull before the model runs: a failed run can be rerun with --odds stored
@@ -282,6 +318,8 @@ def main() -> int:
             sb.upsert("odds_snapshots", snaps, ignore_duplicates=True,
                       on_conflict="event_id,snapshot_at,bookmaker,market,outcome,player_name_raw,point")
             log.info("odds snapshots stored: %d rows", len(snaps))
+            if args.mode == "close":
+                odds = stored_odds(sb, hist, day)   # this pull plus the latest for the other games
 
     outs, inj_rows = set(), pd.DataFrame()
     if args.history == "supabase":
@@ -320,7 +358,7 @@ def main() -> int:
                   ignore_duplicates=True)
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     run_id = sb.start_run("live", pd.Timestamp.now(tz="UTC"), model_version="v2", code_version=commit or None,
-                          params={"sims": args.sims, "date": str(day.date())})
+                          params={"sims": args.sims, "date": str(day.date()), "mode": args.mode})
     try:
         sb.upsert("projections", proj.assign(run_id=run_id), on_conflict=db.PROJECTION_KEY)
         sb.upsert("player_projections", pp.assign(run_id=run_id), on_conflict="run_id,game_id,player_id")

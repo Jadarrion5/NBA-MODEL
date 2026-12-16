@@ -80,3 +80,47 @@ def test_stored_odds_takes_the_last_pull_and_adds_home_team():
     hist = {"games": g, "teams": teams}
     o = run_live.stored_odds(FakeDb(), hist, g.game_date.iloc[13])
     assert len(o) == 1 and o.point.iloc[0] == -4.5 and o.home_team.iloc[0] == "Boston Celtics"
+
+
+def test_soon_events_and_stored_odds_per_game_and_market():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    now = pd.Timestamp.now(tz="UTC")
+    ev = pd.DataFrame({"id": ["a", "b", "c"], "commence_time": [now + pd.Timedelta(minutes=m) for m in (-5, 30, 90)]})
+    assert run_live.soon_events(ev, 60).id.tolist() == ["b"]
+
+    class FakeDb:
+        def select(self, table, columns, **filters):
+            base = {"event_id": "e1", "game_id": "0022600013", "bookmaker": "fanduel", "book_updated_at": None,
+                    "outcome": "Over", "player_id": None, "player_name_raw": None, "price_decimal": "1.9"}
+            return [{**base, "market": "totals", "point": "220.5", "snapshot_at": "2026-12-16T16:00:00Z"},
+                    {**base, "market": "totals", "point": "222.5", "snapshot_at": "2026-12-16T23:45:00Z"},
+                    {**base, "market": "player_points", "player_id": 7, "point": "20.5",
+                     "snapshot_at": "2026-12-16T16:00:00Z"}]   # props not refreshed by the near-tip pull
+
+    g = _games(14, team=1, opp=2)
+    teams = pd.DataFrame({"team_id": [1, 2], "city": ["Boston", "LA"], "name": ["Celtics", "Clippers"]})
+    o = run_live.stored_odds(FakeDb(), {"games": g, "teams": teams}, g.game_date.iloc[13])
+    assert sorted(zip(o.market, o.point)) == [("player_points", 20.5), ("totals", 222.5)]
+
+
+def test_full_run_today_ignores_close_runs_and_other_days():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    class FakeDb:
+        def __init__(self, runs):
+            self.runs = runs
+
+        def select(self, table, columns, **filters):
+            return self.runs
+
+    day = pd.Timestamp("2026-12-16")
+    assert not run_live.full_run_today(FakeDb([{"params": {"date": "2026-12-16", "mode": "close"}},
+                                               {"params": {"date": "2026-12-15", "mode": "full"}}]), day)
+    assert run_live.full_run_today(FakeDb([{"params": {"date": "2026-12-16"}}]), day)   # before modes existed

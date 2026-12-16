@@ -4,6 +4,8 @@ All rows here are made-up test fixtures inside rolled-back transactions. Team id
 are deliberately not real NBA ids.
 """
 
+from pathlib import Path
+
 import pytest
 
 from conftest import SCHEMA
@@ -140,3 +142,43 @@ def test_added_columns_exist(pg):
     assert set(cols.split(",")) == {"player_projections.blk_sd", "player_projections.play_prob",
                                     "player_projections.stl_mean", "projections.model_only_prob",
                                     "projections.push_prob"}
+
+
+SCHEDULER = Path(__file__).parents[1] / "db" / "scheduler.sql"
+
+# Supabase-only parts replaced by stand-ins: the GitHub call is recorded, cron jobs are listed.
+SCHEDULER_STUBS = """
+create schema if not exists net; create schema if not exists vault; create schema if not exists cron;
+create table if not exists net.calls (url text, body jsonb, headers jsonb);
+create or replace function net.http_post(url text, body jsonb, headers jsonb) returns bigint
+  language sql as $$ insert into net.calls values (url, body, headers); select 1::bigint $$;
+create table if not exists vault.secrets (secret text, name text);
+create or replace view vault.decrypted_secrets as select secret as decrypted_secret, name from vault.secrets;
+create or replace function vault.create_secret(s text, n text) returns void
+  language sql as $$ insert into vault.secrets values (s, n) $$;
+create table if not exists cron.jobs (name text primary key, schedule text, command text);
+create or replace function cron.schedule(n text, s text, c text) returns bigint language sql as $$
+  insert into cron.jobs values (n, s, c) on conflict (name) do update set schedule = excluded.schedule; select 1::bigint $$;
+"""
+
+
+def test_scheduler_starts_a_close_run_only_when_a_game_tips_soon(pg):
+    sql = SCHEDULER.read_text(encoding="utf-8").replace("create extension if not exists pg_cron;", "") \
+        .replace("create extension if not exists pg_net;", "")
+    out = pg.psql(f"""begin; {SCHEDULER_STUBS} {sql} {SEED}
+        update games set status = 'scheduled', tipoff_utc = now() + interval '90 minutes';
+        select public.start_close_if_tip_soon();
+        select 'after_90:' || count(*) from net.calls;
+        update games set tipoff_utc = now() + interval '30 minutes';
+        select public.start_close_if_tip_soon();
+        select 'after_30:' || count(*) from net.calls;
+        select 'call:' || (body->'inputs'->>'mode') || ' ' || url || ' ' || (headers->>'Authorization') from net.calls;
+        select 'jobs:' || string_agg(name || '=' || schedule, ',' order by name) from cron.jobs;
+        set local role authenticated;
+        select public.start_projections('full');
+        rollback;""", check=False)
+    text = out.stdout + out.stderr
+    assert "after_90:0" in text and "after_30:1" in text
+    assert "call:close https://api.github.com/repos/Jadarrion5/NBA-MODEL/actions/workflows/daily-projections.yml/dispatches Bearer PASTE_GITHUB_TOKEN_HERE" in text
+    assert "jobs:nba-close-check=45 * * * *,nba-full-afternoon=15 21 * * *,nba-full-morning=15 16 * * *" in text
+    assert "permission denied for function start_projections" in text   # the dashboard user cannot start runs
