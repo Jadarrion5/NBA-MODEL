@@ -1,0 +1,35 @@
+# One-off check of which data sources answer from GitHub's servers (DECISIONS 48).
+# Runs when this file or the probe script is pushed, or by hand. Needs no secrets.
+# Results go to the probe-results branch (probe_result.json) and the run summary.
+name: Probe data sources
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/probe-sources.yml", "scripts/probe_sources.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet requests nba_api
+      - run: python scripts/probe_sources.py --out probe_result.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save results to the probe-results branch
+        run: |
+          mkdir out && cp probe_result.json out/
+          cd out
+          git init -q -b probe-results
+          git config user.name "probe"
+          git config user.email "probe@users.noreply.github.com"
+          git add probe_result.json
+          git commit -q -m "Probe results ${GITHUB_RUN_ID}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" probe-results
