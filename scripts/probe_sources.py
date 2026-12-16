@@ -97,12 +97,24 @@ def main() -> int:
             raise RuntimeError(f"HTTP {r.status_code}")
         return f"HTTP {r.status_code} (401 expected without a key)"
 
-    for name, fn in [("cdn.nba.com schedule", cdn_schedule), ("cdn.nba.com scoreboard", cdn_scoreboard),
-                     ("cdn.nba.com box score", cdn_box),
-                     ("stats.nba.com via nba_api (game log)", stats_nba_api),
-                     ("stats.nba.com via nba_api (box score)", stats_box),
-                     ("nba.com injury report page", injury_site), ("injury report PDF", injury_pdf),
-                     ("The Odds API host", odds_api)]:
+    lineups_url = "https://stats.nba.com/js/data/leaders/00_daily_lineups_20261215.json"
+
+    def lineups_plain():                     # Dec 16, 2026: the starting lineups feed (DECISIONS 58)
+        r = requests.get(lineups_url, timeout=TIMEOUT)
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        return f"{len(r.json()['games'])} games, {len(r.content)} bytes"
+
+    def lineups_browser():
+        r = requests.get(lineups_url, timeout=TIMEOUT, headers={**BROWSER, "Referer": "https://www.nba.com/",
+                                                              "Origin": "https://www.nba.com"})
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        return f"{len(r.json()['games'])} games, {len(r.content)} bytes"
+
+    # Dec 16, 2026: only the lineups feed is checked now; the others were checked on Dec 16 (DECISIONS 48).
+    for name, fn in [("stats.nba.com lineups feed, plain request", lineups_plain),
+                     ("stats.nba.com lineups feed, browser headers", lineups_browser)]:
         res.append(timed(name, fn))
         print(f"{'OK  ' if res[-1]['ok'] else 'FAIL'} {name} ({res[-1]['seconds']}s): {res[-1]['detail']}", flush=True)
 
