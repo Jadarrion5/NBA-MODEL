@@ -4,7 +4,7 @@
 --
 -- Run once in the Supabase SQL Editor. Safe to run again (jobs are replaced by name).
 -- Runs start working once the token is stored (step 1); until then the calls fail harmlessly.
--- Times are UTC. Eastern is UTC-5 until Mar 14, 2027 (UTC-4 from then: move the full runs an hour earlier).
+-- Full-run times are New York time, checked by the database, so they stay right when the clocks change.
 
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
@@ -45,14 +45,25 @@ begin
   end if;
 end $$;
 
+-- 3b. Full runs at set hours New York time (11 AM and 4 PM), whatever the time of year.
+create or replace function public.start_full_at_et_hours() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if extract(hour from now() at time zone 'America/New_York') in (11, 16) then
+    perform public.start_projections('full');
+  end if;
+end $$;
+
 -- Only the scheduler may call them (not the dashboard's signed-in or anonymous users).
 revoke execute on function public.start_projections(text) from public, anon, authenticated;
 revoke execute on function public.start_close_if_tip_soon() from public, anon, authenticated;
+revoke execute on function public.start_full_at_et_hours() from public, anon, authenticated;
 
 -- 4. The schedule.
--- Full runs: 11:15 AM and 4:15 PM Eastern (after the morning and afternoon injury reports).
-select cron.schedule('nba-full-morning',   '15 16 * * *', $$ select public.start_projections('full') $$);
-select cron.schedule('nba-full-afternoon', '15 21 * * *', $$ select public.start_projections('full') $$);
+-- Full runs: 11:15 AM and 4:15 PM New York time (after the morning and afternoon injury
+-- reports). The check runs every hour at :15; the function starts a run only at 11 and 16.
+select cron.unschedule(jobname) from cron.job where jobname in ('nba-full-morning', 'nba-full-afternoon');
+select cron.schedule('nba-full-runs', '15 * * * *', $$ select public.start_full_at_et_hours() $$);
 -- Every 30 minutes (:15 and :45): a close run if a game tips off in the next 30 minutes, so
 -- each game gets one about 15 minutes before tip-off, after teams confirm their starters
 -- (about 30 minutes before): 7:00 PM games at 6:45, 7:30 PM games at 7:15 (DECISIONS 58).

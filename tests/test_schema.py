@@ -157,6 +157,9 @@ create or replace view vault.decrypted_secrets as select secret as decrypted_sec
 create or replace function vault.create_secret(s text, n text) returns void
   language sql as $$ insert into vault.secrets values (s, n) $$;
 create table if not exists cron.jobs (name text primary key, schedule text, command text);
+create or replace view cron.job as select name as jobname from cron.jobs;
+create or replace function cron.unschedule(n text) returns boolean language sql as $$
+  delete from cron.jobs where name = n; select true $$;
 create or replace function cron.schedule(n text, s text, c text) returns bigint language sql as $$
   insert into cron.jobs values (n, s, c) on conflict (name) do update set schedule = excluded.schedule; select 1::bigint $$;
 """
@@ -165,7 +168,9 @@ create or replace function cron.schedule(n text, s text, c text) returns bigint 
 def test_scheduler_starts_a_close_run_only_when_a_game_tips_soon(pg):
     sql = SCHEDULER.read_text(encoding="utf-8").replace("create extension if not exists pg_cron;", "") \
         .replace("create extension if not exists pg_net;", "")
-    out = pg.psql(f"""begin; {SCHEDULER_STUBS} {sql} {SEED}
+    out = pg.psql(f"""begin; {SCHEDULER_STUBS}
+        select cron.schedule('nba-full-morning', '15 16 * * *', 'old');   -- left by the first version
+        {sql} {SEED}
         select vault.create_secret('test-token', 'github_actions_token');
         update games set status = 'scheduled', tipoff_utc = now() + interval '45 minutes';
         select public.start_close_if_tip_soon();
@@ -181,5 +186,5 @@ def test_scheduler_starts_a_close_run_only_when_a_game_tips_soon(pg):
     text = out.stdout + out.stderr
     assert "after_45:0" in text and "after_20:1" in text
     assert "call:close https://api.github.com/repos/Jadarrion5/NBA-MODEL/actions/workflows/daily-projections.yml/dispatches Bearer test-token" in text
-    assert "jobs:nba-close-check=15,45 * * * *,nba-full-afternoon=15 21 * * *,nba-full-morning=15 16 * * *" in text
+    assert "jobs:nba-close-check=15,45 * * * *,nba-full-runs=15 * * * *" in text
     assert "permission denied for function start_projections" in text   # the dashboard user cannot start runs
