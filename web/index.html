@@ -37,6 +37,11 @@ button,select,input{font:inherit}
 .btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 #login-err{color:var(--neg);font-size:14px;min-height:1.2em;margin:0}
 
+/* loading */
+#loading{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center}
+#loading .ball{width:44px;height:44px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--brown);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
 /* header */
 header{background:var(--sea);padding:calc(20px + env(safe-area-inset-top)) 0 20px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
@@ -91,6 +96,12 @@ footer{padding:24px 0 40px}
 </style>
 </head>
 <body>
+
+<div id="loading" role="status" aria-live="polite">
+  <div class="ball" aria-hidden="true"></div>
+  <h1>NBA projections</h1>
+  <p class="mute" id="loading-msg" style="margin:0">Loading today's numbers...</p>
+</div>
 
 <div id="login" hidden>
   <form id="login-form" autocomplete="on">
@@ -197,32 +208,39 @@ async function loadDemo() {
   if (!r.ok) throw new Error('demo-data.json not found');
   return r.json();
 }
-async function all(q) {                       // PostgREST returns at most 1000 rows per request
-  const out = [];
-  for (let from = 0; ; from += 1000) {
-    const {data, error} = await q().range(from, from + 999);
-    if (error) throw error;
-    out.push(...data);
-    if (data.length < 1000) return out;
-  }
+async function all(build) {                   // PostgREST returns at most 1000 rows per request
+  const {data, count, error} = await build({count: 'exact'}).range(0, 999);
+  if (error) throw error;
+  const rest = [];
+  for (let from = 1000; from < (count ?? 0); from += 1000) rest.push(build().range(from, from + 999));
+  const pages = await Promise.all(rest);       // the other pages at the same time
+  for (const r of pages) if (r.error) throw r.error;
+  return data.concat(...pages.map(r => r.data));
 }
+// Only the columns the page shows: about a third less to download than select('*').
+const PROJ_COLS = 'game_id,market,outcome,player_id,point,bookmaker,model_mean,model_prob,model_only_prob,' +
+                  'novig_prob,market_price_decimal,fair_price_decimal,ev,flagged';
 async function loadLive() {
   const {data: runs, error} = await sb.from('model_runs').select('*').eq('run_kind', 'live').eq('status', 'ok')
     .order('finished_at', {ascending: false}).limit(1);
   if (error) throw error;
   const run = runs[0];
   if (!run) return {run: null, teams: [], games: [], players: [], projections: [], player_projections: [], plays: []};
-  const projections = await all(() => sb.from('projections').select('*').eq('run_id', run.run_id));
+  const day = run.params && run.params.date;
+  const [projections, pp, plays, teams, dayGames] = await Promise.all([
+    all(o => sb.from('projections').select(PROJ_COLS, o).eq('run_id', run.run_id)),
+    all(o => sb.from('player_projections').select('*', o).eq('run_id', run.run_id)),
+    all(o => sb.from('plays').select('*', o).order('logged_at', {ascending: false})),
+    all(o => sb.from('teams').select('team_id,abbreviation,city,name', o)),
+    day ? all(o => sb.from('games').select('game_id,game_date,tipoff_utc,home_team_id,away_team_id', o).eq('game_date', day)) : null]);
   const gids = [...new Set(projections.map(p => p.game_id))];
-  const [games, teams, pp, plays] = await Promise.all([
-    gids.length ? all(() => sb.from('games').select('game_id,game_date,tipoff_utc,home_team_id,away_team_id').in('game_id', gids)) : [],
-    all(() => sb.from('teams').select('team_id,abbreviation,city,name')),
-    all(() => sb.from('player_projections').select('*').eq('run_id', run.run_id)),
-    all(() => sb.from('plays').select('*').order('logged_at', {ascending: false}))]);
+  const games = dayGames || (gids.length ? await all(o => sb.from('games')
+    .select('game_id,game_date,tipoff_utc,home_team_id,away_team_id', o).in('game_id', gids)) : []);
   const pids = [...new Set([...projections, ...pp, ...plays].map(p => p.player_id).filter(Boolean))];
-  const players = [];
-  for (let i = 0; i < pids.length; i += 300)
-    players.push(...await all(() => sb.from('players').select('player_id,full_name').in('player_id', pids.slice(i, i + 300))));
+  const chunks = [];
+  for (let i = 0; i < pids.length; i += 300) chunks.push(pids.slice(i, i + 300));
+  const players = (await Promise.all(chunks.map(c => all(o => sb.from('players').select('player_id,full_name', o)
+    .in('player_id', c))))).flat();
   const gdate = Object.fromEntries(games.map(g => [g.game_id, g.game_date]));
   plays.forEach(p => p.game_date = p.game_date || gdate[p.game_id] || (p.logged_at || '').slice(0, 10));
   return {run, teams, games, players, projections, player_projections: pp, plays};
@@ -354,7 +372,7 @@ fromHash(); addEventListener('hashchange', fromHash);
 
 // ---------- start ----------
 async function start() {
-  if (DEMO) { D = await loadDemo(); $('app').hidden = false; render(); return; }
+  if (DEMO) { D = await loadDemo(); $('loading').hidden = true; $('app').hidden = false; render(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {auth: {persistSession: true, autoRefreshToken: true}});
   const {data: {session}} = await sb.auth.getSession();
   if (!session) {
@@ -365,10 +383,11 @@ async function start() {
       $('password-label').textContent = 'Passphrase';
       $('login-hint').textContent = 'Enter the passphrase to see today\'s numbers. This device stays signed in.';
     }
-    $('login').hidden = false; $('password').focus(); return;
+    $('loading').hidden = true; $('login').hidden = false; $('password').focus(); return;
   }
   $('signout').hidden = false;
-  D = await loadLive(); $('app').hidden = false; render();
+  $('loading').hidden = false; $('loading-msg').textContent = "Loading today's numbers...";
+  D = await loadLive(); $('loading').hidden = true; $('app').hidden = false; render();
 }
 $('login-form').addEventListener('submit', async e => {
   e.preventDefault(); $('login-err').textContent = '';
@@ -378,16 +397,21 @@ $('login-form').addEventListener('submit', async e => {
       ? 'That passphrase did not work.' : 'Sign-in failed: ' + error.message;
     return;
   }
-  $('login').hidden = true; start();
+  $('login').hidden = true; start().catch(failed);
 });
+function failed(err) {
+  $('loading').hidden = false;
+  $('loading-msg').textContent = 'Could not load the data: ' + err.message + '. Check the connection and reload.';
+  document.querySelector('#loading .ball').hidden = true;
+}
 $('signout').addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
 
 if (DEMO) start().catch(err => { document.body.innerHTML = '<p style="padding:24px">Could not load the sample: ' + esc(err.message) + '</p>'; });
 else {
   const s = document.createElement('script');
   s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
-  s.onload = () => start().catch(err => { $('login').hidden = false; $('login-err').textContent = 'Could not load data: ' + err.message; });
-  s.onerror = () => { $('login').hidden = false; $('login-err').textContent = 'Could not reach the sign-in service. Check the connection and reload.'; };
+  s.onload = () => start().catch(failed);
+  s.onerror = () => { $('loading').hidden = true; $('login').hidden = false; $('login-err').textContent = 'Could not reach the sign-in service. Check the connection and reload.'; };
   document.head.appendChild(s);
 }
 })();
