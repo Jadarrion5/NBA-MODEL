@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nba_model import config, db, history, live, nba_web, odds_api, settle, store  # noqa: E402
+from nba_model import config, db, history, injuries, live, nba_web, odds_api, settle, store  # noqa: E402
 
 log = logging.getLogger("run_live")
 ET = "America/New_York"
@@ -184,6 +184,31 @@ def snapshot_rows(odds: pd.DataFrame, projections: pd.DataFrame) -> pd.DataFrame
     return out
 
 
+def injury_report(hist: dict, day, web: nba_web.NbaWeb) -> tuple[set, pd.DataFrame]:
+    """Ruled-out players from the latest official report for the day, and rows for injury_reports.
+    No report yet: nobody ruled out (logged)."""
+    url = injuries.latest_report_url(web, day)
+    if url is None:
+        log.warning("no injury report listed for %s yet: nobody ruled out", pd.Timestamp(day).date())
+        return set(), pd.DataFrame()
+    rep = injuries.parse_report(injuries.fetch_pdf(url))
+    games = hist["games"]
+    today = games[pd.to_datetime(games.game_date) == pd.Timestamp(day)]
+    roster = live.roster_rows(games, hist["player_game_stats"], today)
+    m = injuries.match(rep, games, hist["teams"], roster, hist["players"])
+    m = m[m.game_id.isin(today.game_id)]
+    listed = m[m.status.notna()]
+    missing = m[m.status.isna()].team.unique()
+    log.info("injury report %s: %d listed, %d ruled out, %d unmatched names, not yet submitted: %s",
+             injuries.report_time(url).strftime("%I:%M %p"), len(listed), len(injuries.ruled_out(listed)),
+             int(listed.player_id.isna().sum()), ", ".join(missing) or "none")
+    rows = listed.assign(report_at=injuries.report_time(url), source="nba_official")[
+        ["report_at", "game_id", "team_id", "player_id", "player_name_raw", "status", "reason", "source"]]
+    rows = rows[rows.team_id.notna()].astype({"team_id": int})
+    rows["player_id"] = rows.player_id.astype("Int64")
+    return injuries.ruled_out(listed), rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--date", help="US Eastern date (default: today)")
@@ -210,7 +235,9 @@ def main() -> int:
     odds = saved_odds(day, hist) if args.odds == "saved" else live_odds(hist, day, args.max_credits)
     odds = attach_ids(odds, hist, day) if len(odds) else odds
 
-    outs = set()
+    outs, inj_rows = set(), pd.DataFrame()
+    if args.history == "supabase":
+        outs, inj_rows = injury_report(hist, day, nba_web.NbaWeb())
     if args.known_lineups:
         dressed = outs_from_box(day)["dressed"]
         g = hist["games"][pd.to_datetime(hist["games"].game_date) == pd.Timestamp(day)]
@@ -239,6 +266,9 @@ def main() -> int:
         sent = store.upload(sb, added)
         log.info("history added to Supabase: %s", sent)
     settle_pending(sb, hist)
+    if len(inj_rows):
+        sb.upsert("injury_reports", inj_rows, on_conflict="report_at,game_id,team_id,player_name_raw",
+                  ignore_duplicates=True)
     snaps = snapshot_rows(odds, proj)
     sb.upsert("odds_snapshots", snaps, on_conflict="event_id,snapshot_at,bookmaker,market,outcome,player_name_raw,point",
               ignore_duplicates=True)
