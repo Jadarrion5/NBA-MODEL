@@ -13,6 +13,11 @@ on:
         description: "Simulations per game"
         required: false
         default: "10000"
+      odds:
+        description: "api: new odds pull (credits). stored: reuse the day's last pull (free, for a rerun)"
+        type: choice
+        options: [api, stored]
+        default: api
   schedule:
     - cron: "0 16 * * *"        # 11:00 ET in winter (12:00 in summer)
 
@@ -39,4 +44,5 @@ jobs:
         run: |
           python scripts/run_live.py \
             ${{ inputs.date && format('--date {0}', inputs.date) || '' }} \
-            --sims ${{ inputs.sims || '10000' }}
+            --sims ${{ inputs.sims || '10000' }} \
+            --odds ${{ inputs.odds || 'api' }}

@@ -30,6 +30,11 @@ def test_roster_keeps_recent_players_of_this_team_only():
     r = live.roster_rows(g, ps, today)
     assert set(r[r.team_id == 1].player_id) == {10}
     assert set(r[r.team_id == 2].player_id) == {12}
+    # player 11 is back from a long absence: kept off unless a prop or the report says he plays
+    assert 11 in set(live.team_players(g, ps, today).player_id)
+    r = live.roster_rows(g, ps, today, extra={(1, 11), (2, 99)})
+    assert set(r[r.team_id == 1].player_id) == {10, 11}
+    assert set(r[r.team_id == 2].player_id) == {12, 99}
 
 
 def test_project_day_refuses_results_from_the_day():
@@ -53,3 +58,25 @@ def test_params_blender(tmp_path):
 def test_shipped_params_cover_the_backtest_prop_markets():
     params = live.Params.load()
     assert {"player_points", "player_points_rebounds_assists"} <= set(params.blend)
+
+
+def test_stored_odds_takes_the_last_pull_and_adds_home_team():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    class FakeDb:
+        def select(self, table, columns, **filters):
+            assert table == "odds_snapshots" and filters["game_id"] == "in.(0022600013)"
+            row = {"event_id": "e1", "game_id": "0022600013", "bookmaker": "fanduel", "book_updated_at": None,
+                   "market": "spreads", "outcome": "Boston Celtics", "player_id": None, "player_name_raw": None,
+                   "point": "-3.5", "price_decimal": "1.9091"}
+            return [{**row, "snapshot_at": "2026-12-16T15:00:00+00:00"},
+                    {**row, "snapshot_at": "2026-12-16T21:00:00+00:00", "point": "-4.5"}]
+
+    g = _games(14, team=1, opp=2).assign(game_id=lambda d: [f"00226{i:05d}" for i in range(len(d))])
+    teams = pd.DataFrame({"team_id": [1, 2], "city": ["Boston", "LA"], "name": ["Celtics", "Clippers"]})
+    hist = {"games": g, "teams": teams}
+    o = run_live.stored_odds(FakeDb(), hist, g.game_date.iloc[13])
+    assert len(o) == 1 and o.point.iloc[0] == -4.5 and o.home_team.iloc[0] == "Boston Celtics"

@@ -49,9 +49,22 @@ class Params:
         return B.Blend(*w) if w else B.Blend()
 
 
-def roster_rows(games: pd.DataFrame, player_stats: pd.DataFrame, day_games: pd.DataFrame) -> pd.DataFrame:
+def team_players(games: pd.DataFrame, player_stats: pd.DataFrame, day_games: pd.DataFrame) -> pd.DataFrame:
+    """(game_id, player_id, team_id): every player whose latest box score is for a team playing,
+    however long ago. Wider than the roster: used to match prop names and report names."""
+    ps = player_stats.merge(games[["game_id", "game_date"]], on="game_id")
+    last_team = ps.sort_values("game_date").groupby("player_id").team_id.last()
+    rows = [(gm.game_id, p, team) for gm in day_games.itertuples()
+            for team in (gm.home_team_id, gm.away_team_id) for p in last_team.index[last_team == team]]
+    return pd.DataFrame(rows, columns=["game_id", "player_id", "team_id"])
+
+
+def roster_rows(games: pd.DataFrame, player_stats: pd.DataFrame, day_games: pd.DataFrame,
+                extra: set | None = None) -> pd.DataFrame:
     """(game_id, player_id, team_id) for each team playing: players in the team's box scores in
-    its last ROSTER_LOOKBACK games this season whose latest box score is for this team."""
+    its last ROSTER_LOOKBACK games this season whose latest box score is for this team, plus
+    `extra` {(team_id, player_id)}: players back from a long absence that a prop or the injury
+    report shows are expected tonight."""
     g = games[["game_id", "game_date", "season"]]
     ps = player_stats.merge(g, on="game_id")
     last_team = ps.sort_values("game_date").groupby("player_id").team_id.last()
@@ -62,6 +75,7 @@ def roster_rows(games: pd.DataFrame, player_stats: pd.DataFrame, day_games: pd.D
             recent = t.game_id.drop_duplicates().tail(ROSTER_LOOKBACK) if not t.empty else []
             pids = t[t.game_id.isin(recent)].player_id.unique()
             pids = [p for p in pids if last_team.get(p) == team]
+            pids += [p for t2, p in (extra or ()) if t2 == team and p not in pids]
             rows += [(gm.game_id, p, team) for p in pids]
     return pd.DataFrame(rows, columns=["game_id", "player_id", "team_id"])
 
@@ -75,7 +89,7 @@ def two_sided_lines(odds: pd.DataFrame) -> pd.DataFrame:
     return B.main_lines(lines)
 
 
-def project_day(hist: dict, day, odds: pd.DataFrame, outs: set | None = None,
+def project_day(hist: dict, day, odds: pd.DataFrame, outs: set | None = None, extra: set | None = None,
                 params: Params | None = None, n_sims: int = sim.N_SIMS,
                 train_seasons: list[str] | None = None) -> dict:
     """Projections for the scheduled games on `day`.
@@ -104,7 +118,7 @@ def project_day(hist: dict, day, odds: pd.DataFrame, outs: set | None = None,
     games = games[games.season.isin(seasons)]
 
     # ---- rosters and availability
-    roster = roster_rows(games, players, today)
+    roster = roster_rows(games, players, today, extra)
     outs = outs or set()
     avail = roster[[(t, p) not in outs for t, p in zip(roster.team_id, roster.player_id)]]
     log.info("%d games, %d roster players, %d ruled out", len(today), len(roster), len(roster) - len(avail))
