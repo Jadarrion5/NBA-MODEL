@@ -134,6 +134,12 @@ def stored_odds(sb: db.Supabase, hist: dict, day) -> pd.DataFrame:
 
 
 def attach_ids(odds: pd.DataFrame, hist: dict, day) -> pd.DataFrame:
+    # a book sometimes lists a closed side at 1.0: not a price (it would read as a sure thing)
+    bad = ~(pd.to_numeric(odds.price_decimal, errors="coerce") > 1)
+    if bad.any():
+        log.info("odds rows with no usable price (dropped): %d, books %s", int(bad.sum()),
+                 sorted(odds.bookmaker[bad].unique()))
+        odds = odds[~bad]
     games = hist["games"]
     if "game_id" not in odds:
         odds = odds_api.match_events(odds, games[pd.to_datetime(games.game_date) == pd.Timestamp(day)], hist["teams"])
