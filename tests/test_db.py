@@ -130,3 +130,9 @@ def test_rows_fit_the_schema(pg):
     out = pg.psql("\n".join(sql)).stdout.split()
     assert out == ["6|1", "0.9700"]
     assert pg.scalar("select count(*) from teams where team_id = 9001") == "0"     # rolled back
+
+
+def test_clean_sends_whole_floats_as_integers():
+    from nba_model.db import clean
+    assert clean(117.0) == 117 and isinstance(clean(117.0), int)
+    assert clean(np.float64(0.5)) == 0.5 and clean(float("nan")) is None

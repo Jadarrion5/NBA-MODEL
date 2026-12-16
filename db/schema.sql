@@ -97,7 +97,7 @@ create table if not exists player_game_stats (
     oreb         smallint, dreb smallint, reb smallint,
     ast          smallint, stl smallint, blk smallint, tov smallint, pf smallint,
     plus_minus   smallint,
-    usage_pct    numeric(5, 4),                  -- 0 to 1
+    usage_pct    numeric(7, 4),                  -- share of team plays; above 1 for a few seconds on court
     primary key (game_id, player_id)
 );
 
@@ -321,3 +321,7 @@ begin
     end loop;
 end
 $$;
+
+-- Added Dec 16, 2026: usage can pass 1 for a player on the floor a few seconds (37 of
+-- 182,000 rows since 2021-22, up to 13.3), so the column takes values up to 999.
+alter table player_game_stats alter column usage_pct type numeric(7, 4);

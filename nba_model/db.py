@@ -36,7 +36,10 @@ def clean(value: Any) -> Any:
     if value is None or value is pd.NaT or value is pd.NA:
         return None
     if isinstance(value, (float, np.floating)):
-        return None if math.isnan(value) else float(value)
+        if math.isnan(value):
+            return None
+        # a whole number goes out as one: integer columns refuse "117.0", numeric ones take 117
+        return int(value) if float(value).is_integer() else float(value)
     if isinstance(value, (np.integer,)):
         return int(value)
     if isinstance(value, (np.bool_,)):
