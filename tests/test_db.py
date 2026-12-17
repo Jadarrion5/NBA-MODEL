@@ -157,3 +157,15 @@ def test_only_tested_markets_are_flagged():
     over = rows[rows.outcome == "Over"].set_index("market")
     assert over.loc["player_points", "flagged"] and not over.loc["player_threes", "flagged"]
     assert over.loc["player_threes", "ev"] == pytest.approx(0.176)        # still shown with its EV
+
+
+def test_select_pages_in_key_order():
+    """Paged reads must ask for a fixed order, or Postgres may skip or repeat rows between pages
+    (a Dec 17 read of odds_snapshots missed closing prices)."""
+    s = FakeSession([FakeResponse(200, [{"i": i} for i in range(1000)]), FakeResponse(200, [])])
+    db.Supabase("https://x", "k", session=s).select("odds_snapshots", game_id="eq.1")
+    assert all(c["params"]["order"] == "id" for c in s.calls)
+    assert set(db.ORDER_BY) >= {"plays", "projections", "player_projections", "odds_snapshots", "games"}
+    s2 = FakeSession([FakeResponse(200, [])])
+    db.Supabase("https://x", "k", session=s2).select("model_runs", order="run_id.desc")
+    assert s2.calls[0]["params"]["order"] == "run_id.desc"          # an explicit order wins

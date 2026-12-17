@@ -159,3 +159,34 @@ def test_top_up_start_refetches_a_night_with_one_game_final():
     # all finished: the day after the last final; an old stuck game (Dec 1) is outside the lookback
     g2 = g.assign(status=["final", "final", "final", "scheduled", "scheduled"])
     assert run_live.top_up_start(g2, "2026-12-17") == pd.Timestamp("2026-12-17")
+
+
+def test_settle_skips_final_games_without_box_scores():
+    """Dec 16 bug: a near-tip run saw an early game go final before its box score was fetched
+    and voided every play in it. Such games wait for the next run."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    class FakeDb:
+        def __init__(self):
+            self.updates = []
+
+        def select(self, table, columns="*", **filters):
+            assert table == "plays"
+            return [{"id": 1, "game_id": "g1", "market": "player_points", "outcome": "Over", "player_id": 7,
+                     "point": 8.5, "price_taken_decimal": 1.9, "result": "pending"}]
+
+        def update(self, *a, **k):
+            self.updates.append((a, k))
+
+        def delete(self, *a, **k):
+            pass
+
+    hist = {"games": pd.DataFrame({"game_id": ["g1"], "game_date": [pd.Timestamp.now().date()], "status": ["final"],
+                                   "tipoff_utc": [pd.Timestamp.now(tz="UTC")]}),
+            "player_game_stats": pd.DataFrame({"game_id": ["other"], "player_id": [7]})}
+    sb = FakeDb()
+    run_live.settle_pending(sb, hist)
+    assert sb.updates == []

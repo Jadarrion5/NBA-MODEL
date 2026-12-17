@@ -57,6 +57,16 @@ def records(rows: pd.DataFrame | Iterable[dict]) -> list[dict]:
     return [{k: clean(v) for k, v in r.items()} for r in rows]
 
 
+# Primary key of each table (db/schema.sql), for a stable order when reading in pages.
+ORDER_BY = {
+    "teams": "team_id", "players": "player_id", "games": "game_id",
+    "team_game_stats": "game_id,team_id", "player_game_stats": "game_id,player_id",
+    "injury_reports": "id", "lineups": "id", "odds_snapshots": "id", "model_runs": "run_id",
+    "team_ratings": "as_of,team_id,model_version", "player_projections": "run_id,game_id,player_id",
+    "projections": "id", "plays": "id",
+}
+
+
 class Supabase:
     def __init__(self, url: str, key: str, session: requests.Session | None = None):
         self.base = url.rstrip("/") + "/rest/v1"
@@ -109,10 +119,14 @@ class Supabase:
         self._call("DELETE", table, params=filters, prefer="return=minimal")
 
     def select(self, table: str, columns: str = "*", **filters) -> list[dict]:
-        """Read every matching row (pages of 1000). Filters are PostgREST strings, e.g. game_date='gte.2026-10-20'."""
+        """Read every matching row (pages of 1000). Filters are PostgREST strings, e.g. game_date='gte.2026-10-20'.
+
+        Pages are ordered by the table's primary key: without an order Postgres may return
+        rows in a different order for each page, so a large read could skip or repeat rows."""
         out, start = [], 0
+        order = {"order": ORDER_BY[table]} if table in ORDER_BY and "order" not in filters else {}
         while True:
-            params = {"select": columns, **filters}
+            params = {"select": columns, **filters, **order}
             r = self.http.get(f"{self.base}/{table}", params=params, timeout=TIMEOUT,
                               headers={"Range-Unit": "items", "Range": f"{start}-{start + 999}"})
             if r.status_code >= 300:

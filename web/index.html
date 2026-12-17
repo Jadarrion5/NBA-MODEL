@@ -437,7 +437,7 @@ async function loadDemo() {
   return r.json();
 }
 async function all(build) {                   // PostgREST returns at most 1000 rows per request
-  const {data, count, error} = await build({count: 'exact'}).range(0, 999);
+  const {data, count, error} = await build({count: 'exact'}).range(0, 999);   // every query passes an order: pages must not overlap
   if (error) throw error;
   const rest = [];
   for (let from = 1000; from < (count ?? 0); from += 1000) rest.push(build().range(from, from + 999));
@@ -456,19 +456,19 @@ async function loadLive() {
   if (!run) return {run: null, teams: [], games: [], players: [], projections: [], player_projections: [], plays: []};
   const day = run.params && run.params.date;
   const [projections, pp, plays, teams, dayGames] = await Promise.all([
-    all(o => sb.from('projections').select(PROJ_COLS, o).eq('run_id', run.run_id)),
-    all(o => sb.from('player_projections').select('*', o).eq('run_id', run.run_id)),
-    all(o => sb.from('plays').select('*', o).order('logged_at', {ascending: false})),
-    all(o => sb.from('teams').select('team_id,abbreviation,city,name', o)),
-    day ? all(o => sb.from('games').select('game_id,game_date,tipoff_utc,home_team_id,away_team_id', o).eq('game_date', day)) : null]);
+    all(o => sb.from('projections').select(PROJ_COLS, o).eq('run_id', run.run_id).order('id')),
+    all(o => sb.from('player_projections').select('*', o).eq('run_id', run.run_id).order('game_id').order('player_id')),
+    all(o => sb.from('plays').select('*', o).order('logged_at', {ascending: false}).order('id')),
+    all(o => sb.from('teams').select('team_id,abbreviation,city,name', o).order('team_id')),
+    day ? all(o => sb.from('games').select('game_id,game_date,tipoff_utc,home_team_id,away_team_id', o).eq('game_date', day).order('game_id')) : null]);
   const gids = [...new Set(projections.map(p => p.game_id))];
   const games = dayGames || (gids.length ? await all(o => sb.from('games')
-    .select('game_id,game_date,tipoff_utc,home_team_id,away_team_id', o).in('game_id', gids)) : []);
+    .select('game_id,game_date,tipoff_utc,home_team_id,away_team_id', o).in('game_id', gids).order('game_id')) : []);
   const pids = [...new Set([...projections, ...pp, ...plays].map(p => p.player_id).filter(Boolean))];
   const chunks = [];
   for (let i = 0; i < pids.length; i += 300) chunks.push(pids.slice(i, i + 300));
   const players = (await Promise.all(chunks.map(c => all(o => sb.from('players').select('player_id,full_name', o)
-    .in('player_id', c))))).flat();
+    .in('player_id', c).order('player_id'))))).flat();
   const gdate = Object.fromEntries(games.map(g => [g.game_id, g.game_date]));
   plays.forEach(p => p.game_date = p.game_date || gdate[p.game_id] || (p.logged_at || '').slice(0, 10));
   return {run, teams, games, players, projections, player_projections: pp, plays};

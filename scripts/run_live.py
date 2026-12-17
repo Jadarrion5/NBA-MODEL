@@ -206,12 +206,15 @@ def settle_pending(sb: db.Supabase, hist: dict) -> int:
     pending = pd.DataFrame(sb.select("plays", result="eq.pending"))
     games = hist["games"]
     final = games[games.status == "final"]
+    # Grade only games whose box score is stored: a near-tip run sees tonight's early games go
+    # final before their box scores are fetched (next day), and grading then would void every play.
+    graded = final[final.game_id.isin(hist["player_game_stats"].game_id)]
     if len(pending):
-        pending = pending[pending.game_id.isin(final.game_id)]
+        pending = pending[pending.game_id.isin(graded.game_id)]
     if len(pending):
         ids = sorted(pending.game_id.unique())
         snaps = pd.DataFrame(sb.select("odds_snapshots", game_id=in_list(ids)))
-        tips = final.set_index("game_id").tipoff_utc.reindex(ids)
+        tips = graded.set_index("game_id").tipoff_utc.reindex(ids)
         box = hist["player_game_stats"][hist["player_game_stats"].game_id.isin(ids)]
         for row in settle.settle(pending, box, snaps, tips).itertuples(index=False):
             values = row._asdict()
