@@ -3,8 +3,8 @@
 An automated NBA model that runs in the cloud every day. It collects stats, the
 official injury report, starting lineups and odds; projects every game and player
 prop; runs 10,000 simulations per game; and shows where a price disagrees with the
-model on a dashboard for iPhone and PC. Every flagged play is tracked with its
-result and closing line value (CLV).
+model on a dashboard for iPhone and PC. Each day's flagged plays are tracked with
+their result and closing line value (CLV).
 
 Nothing runs on your computer. GitHub runs the jobs, Supabase stores the data,
 Netlify shows the dashboard.
@@ -43,9 +43,9 @@ On iPhone: open it in Safari, tap **Share**, then **Add to Home Screen**.
 | Tab | Shows |
 |---|---|
 | Props | Each prop with the model's projection, its probability, the no-vig market probability, the fair price and the EV at the listed price. Novig, Kalshi and Courtside by default; all priced books with the book filter |
-| Pick'em | PrizePicks and Underdog picks with the model's probability. Flagged at 55% or more |
+| Pick'em | PrizePicks and Underdog picks with the model's probability. Flagged at 55% or more, on points and PRA |
 | Games | Spread, total and moneyline: market line next to the model's line and probabilities. Shown for information only, never flagged (in the backtest the market was more accurate here, see the report) |
-| Tracker | Every flagged play with price taken, closing line, CLV and result. Running record, units, ROI and CLV |
+| Tracker | The day's flagged props, logged once by the first full run of the day (11:15 AM ET), one per game, stat and player at the best price, with closing line, CLV and result. Running record, units, ROI and CLV |
 | How it works | A short version of this guide |
 
 How to read a prop:
@@ -55,7 +55,13 @@ How to read a prop:
 - **Model alone** and **market no-vig** are shown next to it, so you can see where
   they disagree.
 - **EV** is the expected return per unit at the listed price. Flagged means EV of
-  3% or more on Novig, Kalshi or Courtside.
+  3% or more on Novig, Kalshi or Courtside, on points or PRA: the two prop markets
+  the backtest tested, and the only ones with fitted model + market weights. Other
+  prop markets show all their numbers but are never flagged until they have
+  weights (see `nba_model/live_params.json` below).
+- **Flagged** is the side the model likes at that price: the side on the card
+  (for example Over 21.5). Prices can move after the run, so check it is still
+  there.
 - **CLV** in the tracker: how the price you got compares with the closing price.
   Beating the close regularly is the best early sign that an edge is real.
 
@@ -96,6 +102,8 @@ minute.
 
 Model weights for combining with the market are in `nba_model/live_params.json`
 (refit with `scripts/fit_live_params.py`). Leave them unless you rerun the backtest.
+A market is flagged only if it has weights here, so this file also decides which
+prop markets can be flagged.
 
 ---
 
