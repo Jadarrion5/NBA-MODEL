@@ -136,3 +136,24 @@ def test_clean_sends_whole_floats_as_integers():
     from nba_model.db import clean
     assert clean(117.0) == 117 and isinstance(clean(117.0), int)
     assert clean(np.float64(0.5)) == 0.5 and clean(float("nan")) is None
+
+
+def test_only_tested_markets_are_flagged():
+    """DECISIONS 68: a market without fitted model + market weights is shown, never flagged."""
+    rows, _ = _sample_rows()
+    assert rows[rows.market == "player_points"].flagged.any()
+    games = pd.DataFrame({"game_id": ["0022600001"], "home_team_id": [1], "away_team_id": [2]})
+    lines = pd.DataFrame({
+        "game_id": ["0022600001"] * 2, "market": ["player_points", "player_threes"],
+        "player_id": [77, 77], "line": [20.5, 1.5], "bookmaker": ["novig", "novig"],
+        "price_a": [2.10, 2.10], "price_b": [1.80, 1.80], "p_a": [0.56, 0.56], "p_push": [0.0, 0.0],
+        "p_b": [0.44, 0.44], "model_only_a": [0.60, 0.60]})
+    gm = pd.DataFrame({"game_id": ["0022600001"], "exp_home_pts": [112.0], "exp_away_pts": [108.0],
+                       "margin_sd": [12.0], "total_sd": [17.0]})
+    pm = pd.DataFrame({"game_id": ["0022600001"], "player_id": [77], "team_id": [1], "cond": [33.0],
+                       "min_sd": [5.0], "p_play": [0.97], "pts_mean": [22.0], "reb_mean": [5.0],
+                       "ast_mean": [4.0], "fg3m_mean": [2.0], "stl_mean": [1.0], "blk_mean": [0.5]})
+    rows = publish.projection_rows(lines, gm, pm, games, {1: "H", 2: "A"}, tested={"player_points"})
+    over = rows[rows.outcome == "Over"].set_index("market")
+    assert over.loc["player_points", "flagged"] and not over.loc["player_threes", "flagged"]
+    assert over.loc["player_threes", "ev"] == pytest.approx(0.176)        # still shown with its EV

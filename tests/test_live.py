@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -124,3 +125,21 @@ def test_full_run_today_ignores_close_runs_and_other_days():
     assert not run_live.full_run_today(FakeDb([{"params": {"date": "2026-12-16", "mode": "close"}},
                                                {"params": {"date": "2026-12-15", "mode": "full"}}]), day)
     assert run_live.full_run_today(FakeDb([{"params": {"date": "2026-12-16"}}]), day)   # before modes existed
+
+
+def test_tracked_plays_one_per_player_market():
+    """DECISIONS 68: the Tracker logs one play per game, market and player, the best EV across
+    platforms and lines, and never pick'em rows."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    f = pd.DataFrame({
+        "game_id": ["g1"] * 5, "market": ["player_points"] * 4 + ["player_points_rebounds_assists"],
+        "player_id": [7, 7, 7, 7, 7], "point": [20.5, 20.5, 21.5, 20.5, 30.5],
+        "bookmaker": ["novig", "courtside", "novig", "prizepicks", "novig"],
+        "ev": [0.04, 0.06, 0.05, np.nan, 0.035]})
+    t = run_live.tracked_plays(f).set_index("market")
+    assert len(t) == 2 and t.loc["player_points", "bookmaker"] == "courtside"
+    assert "prizepicks" not in set(t.bookmaker)

@@ -191,7 +191,7 @@ def project_day(hist: dict, day, odds: pd.DataFrame, outs: set | None = None, ex
     cand["p_b"] = rest - cand.p_a
 
     names = {v: k for k, v in odds_api.odds_team_names(hist["teams"]).items()}
-    proj = publish.projection_rows(cand, game_means, pmeans, games, names)
+    proj = publish.projection_rows(cand, game_means, pmeans, games, names, tested=set(params.blend))
     return {"projections": proj, "player_projections": publish.player_projection_rows(pmeans),
             "game_means": game_means, "roster": roster, "today": today,
             "lines": len(lines), "cals": {m: [c.a, c.b] for m, c in cals.items()}}

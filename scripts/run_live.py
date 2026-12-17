@@ -278,6 +278,13 @@ def expected_back(hist: dict, day, odds: pd.DataFrame, inj_rows: pd.DataFrame) -
     return extra
 
 
+def tracked_plays(flagged: pd.DataFrame) -> pd.DataFrame:
+    """Flagged props on the priced platforms, one per (game, market, player): the best EV
+    across platforms and lines, as the backtest's pick_plays."""
+    p = flagged[~flagged.bookmaker.isin(["prizepicks", "underdog"])]
+    return p.sort_values("ev", ascending=False).drop_duplicates(["game_id", "market", "player_id"])
+
+
 def full_run_today(sb: db.Supabase, day) -> bool:
     runs = sb.select("model_runs", "params", run_kind="eq.live", status="eq.ok",
                      started_at=f"gte.{(pd.Timestamp(day) - pd.Timedelta(hours=12)).isoformat()}Z")
@@ -385,13 +392,18 @@ def main() -> int:
     if len(inj_rows):
         sb.upsert("injury_reports", inj_rows, on_conflict="report_at,game_id,team_id,player_name_raw",
                   ignore_duplicates=True)
+    # The Tracker logs the day's decision, as the backtest did: the first full run of the day
+    # (11:15 ET, or the backup), one play per game, market and player at the best price on the
+    # client's platforms. Later runs refresh the dashboard but log nothing (DECISIONS 68).
+    plays = tracked_plays(flagged)
+    if args.mode != "full" or full_run_today(sb, day):
+        plays = plays.iloc[:0]
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     run_id = sb.start_run("live", pd.Timestamp.now(tz="UTC"), model_version="v2", code_version=commit or None,
                           params={"sims": args.sims, "date": str(day.date()), "mode": args.mode})
     try:
         sb.upsert("projections", proj.assign(run_id=run_id), on_conflict=db.PROJECTION_KEY)
         sb.upsert("player_projections", pp.assign(run_id=run_id), on_conflict="run_id,game_id,player_id")
-        plays = flagged[~flagged.bookmaker.isin(["prizepicks", "underdog"])]
         if len(plays):
             sb.upsert("plays", plays.rename(columns={"market_price_decimal": "price_taken_decimal"})[
                 ["game_id", "market", "outcome", "player_id", "point", "bookmaker", "price_taken_decimal",

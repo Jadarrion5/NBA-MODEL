@@ -3,11 +3,15 @@
 Used by the live job (written to Supabase) and by the local preview (written to a
 JSON file). One row per side of each line, per book.
 
-Flagging (DECISIONS 43): a play is flagged when the combined probability gives
-EV >= 3% at one of the client's priced platforms, on player props only. Game lines
-are shown as information and never flagged until the model beats the market there.
-PrizePicks and Underdog picks are flagged when the combined probability of the
-side is at least 55%; they carry no EV because those apps do not price each pick.
+Flagging (DECISIONS 43, 68): a play is flagged when the combined probability gives
+EV >= 3% at one of the client's priced platforms, on player props only, and only in
+markets the backtest tested (those with fitted model + market weights: points and PRA).
+Untested markets are shown with their numbers but never flagged: there the combined
+probability is the market alone, so a flag would only mean one platform's price is off
+the other books' average, which was never tested. Game lines are shown as information
+and never flagged until the model beats the market there. PrizePicks and Underdog picks
+are flagged when the combined probability of the side is at least 55%, in the same
+tested markets; they carry no EV because those apps do not price each pick.
 """
 
 from __future__ import annotations
@@ -23,9 +27,11 @@ DFS_MIN_PROB = 0.55
 
 
 def projection_rows(lines: pd.DataFrame, game_means: pd.DataFrame, player_means: pd.DataFrame,
-                    games: pd.DataFrame, team_names: dict[int, str]) -> pd.DataFrame:
+                    games: pd.DataFrame, team_names: dict[int, str],
+                    tested: set[str] | None = None) -> pd.DataFrame:
     """lines: priced two-sided lines (game_id, market, player_id, line, bookmaker, price_a,
-    price_b, p_a, p_push, p_b combined, model_only_a). Returns projections-table rows."""
+    price_b, p_a, p_push, p_b combined, model_only_a). Returns projections-table rows.
+    tested: markets that may be flagged (None: every prop market, as in the backtest files)."""
     g = games.set_index("game_id")
     gm = game_means.set_index("game_id")
     pm = player_means.set_index(["game_id", "player_id"])
@@ -67,9 +73,10 @@ def projection_rows(lines: pd.DataFrame, game_means: pd.DataFrame, player_means:
                 stat_mean = sum(means[f"{s}_mean"].values for s in sim.COMBOS[m])
                 x.loc[x.index[props][k], "model_mean"] = stat_mean[k]
             x.loc[props, "model_sd"] = np.nan
-        x["flagged"] = np.where(
+        ok = props & (x.market.isin(tested) if tested is not None else True)
+        x["flagged"] = ok & np.where(
             is_dfs, x.model_prob >= DFS_MIN_PROB,
-            props & x.bookmaker.isin(B.CLIENT_PRICED) & (x.ev >= B.EV_THRESHOLD))
+            x.bookmaker.isin(B.CLIENT_PRICED) & (x.ev >= B.EV_THRESHOLD))
         rows.append(x)
     out = pd.concat(rows, ignore_index=True)
     out["player_id"] = out.player_id.where(out.player_id >= 0).astype("Int64")   # integer column, null for game lines
