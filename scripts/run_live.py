@@ -52,11 +52,26 @@ def local_history(day) -> dict:
     return t
 
 
+TOP_UP_LOOKBACK_DAYS = 7      # an unfinished game older than this is not looked up again
+
+
+def top_up_start(games: pd.DataFrame, day) -> pd.Timestamp:
+    """First date to fetch: the day after the last finished game, or earlier if a game before
+    `day` (within TOP_UP_LOOKBACK_DAYS) is still stored as scheduled or live. A near-tip run can
+    store one game of a night as final before the rest finish; that night must still be fetched."""
+    day = pd.Timestamp(day).normalize()
+    gd = pd.to_datetime(games.game_date)
+    final = games.status == "final"
+    start = gd[final].max() + pd.Timedelta(days=1) if final.any() else day
+    open_ = games.status.isin(["scheduled", "live"]) & (gd < day) & (gd >= day - pd.Timedelta(days=TOP_UP_LOOKBACK_DAYS))
+    if open_.any():
+        start = min(start, gd[open_].min())
+    return min(start, day)
+
+
 def top_up(hist: dict, day, web: nba_web.NbaWeb) -> dict:
     """Add finished games since the last one in the history, and the day's schedule, from www.nba.com."""
-    games = hist["games"]
-    final = games[games.status == "final"]
-    start = pd.Timestamp(final.game_date.max()) + pd.Timedelta(days=1) if len(final) else pd.Timestamp(day)
+    start = top_up_start(hist["games"], day)
     new_g, new_p, new_t, names = [], [], [], []
     for d in pd.date_range(start, pd.Timestamp(day)):
         g = nba_web.parse_day(web.day(d), d)

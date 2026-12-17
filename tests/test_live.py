@@ -143,3 +143,19 @@ def test_tracked_plays_one_per_player_market():
     t = run_live.tracked_plays(f).set_index("market")
     assert len(t) == 2 and t.loc["player_points", "bookmaker"] == "courtside"
     assert "prizepicks" not in set(t.bookmaker)
+
+
+def test_top_up_start_refetches_a_night_with_one_game_final():
+    """Dec 16 bug: a near-tip run stored one game of the night as final, so the next day's run
+    started from Dec 17 and never fetched the other box scores (nothing was graded)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    g = pd.DataFrame({"game_date": ["2026-12-15", "2026-12-16", "2026-12-16", "2026-12-17", "2026-12-01"],
+                      "status": ["final", "final", "live", "scheduled", "scheduled"]})
+    assert run_live.top_up_start(g, "2026-12-17") == pd.Timestamp("2026-12-16")
+    # all finished: the day after the last final; an old stuck game (Dec 1) is outside the lookback
+    g2 = g.assign(status=["final", "final", "final", "scheduled", "scheduled"])
+    assert run_live.top_up_start(g2, "2026-12-17") == pd.Timestamp("2026-12-17")
