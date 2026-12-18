@@ -611,9 +611,9 @@ function render() {
     ['Collect', 'Stats, injuries, starting lineups and odds from your platforms and reference books update on a schedule in the cloud.'],
     ['Project', 'Team ratings, travel, rest and missing players set each game. Each player gets projected minutes and per-minute rates for every stat.'],
     ['Simulate', '10,000 simulations per game and per player give win, cover, over and hit probabilities.'],
-    ['Combine', 'The model is combined with the market price, weighted by how well each has predicted results. In the backtest this beat the market on props, not on game lines.'],
+    ['Combine', 'The model is combined with the market price, weighted by how well each has predicted results. In the 2025-26 backtest, with only the injury news known at the time, this matched the market on props and trailed it on game lines.'],
     ['Price', 'The margin is removed from each price to get the fair (no-vig) probability, then EV is the combined probability against the price you can get.'],
-    ['Track', 'Flags cover points and PRA, the props the backtest tested. Each day the 11:15 AM ET run logs every flagged prop once, at its best price, then its closing line value and result, so you can see whether the edge holds.']];
+    ['Track', 'Flags cover points and PRA, the props the backtest tested. Each day the 11:15 AM ET run logs every flagged prop once, at its best price, then its closing line value and result, so you can see whether the flags beat the closing price over time.']];
   $('steps').innerHTML = steps.map((s, i) => `<div class="st" style="--i:${i * 3}"><i>${i + 1}</i><div><b>${s[0]}</b><p>${s[1]}</p></div></div>`).join('');
   $('foot').textContent = 'Projections are estimates, not guarantees. Add this page to your home screen from the browser share menu.';
 }

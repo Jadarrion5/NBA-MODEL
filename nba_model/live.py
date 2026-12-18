@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from nba_model import backtest as B
-from nba_model import config, features, minutes, odds_api, pricing, publish, ratings, sim, stats
+from nba_model import config, features, injuries, minutes, odds_api, pricing, publish, ratings, sim, stats
 
 log = logging.getLogger(__name__)
 PARAMS_FILE = Path(__file__).with_name("live_params.json")
@@ -78,6 +78,33 @@ def roster_rows(games: pd.DataFrame, player_stats: pd.DataFrame, day_games: pd.D
             pids += [p for t2, p in (extra or ()) if t2 == team and p not in pids]
             rows += [(gm.game_id, p, team) for p in pids]
     return pd.DataFrame(rows, columns=["game_id", "player_id", "team_id"])
+
+
+def report_availability(games: pd.DataFrame, players: pd.DataFrame, bt_games: pd.DataFrame,
+                        dec: pd.DataFrame | None, inj: pd.DataFrame) -> pd.DataFrame:
+    """(game_id, player_id, team_id) expected to play at decision time, built as the live job
+    builds it (DECISIONS 72): per day, rosters from box scores dated before the day only
+    (roster_rows), plus players back from an absence (a prop at the decision snapshot, or
+    listed Questionable, Probable or Available), minus players the report lists Out or Doubtful.
+    Late scratches after the report stay in, as they would live (their props are void)."""
+    gdate = games.set_index("game_id").game_date
+    pdate = players.game_id.map(gdate)
+    props = dec[dec.market.str.startswith("player_") & (dec.player_id >= 0)] if dec is not None else \
+        pd.DataFrame(columns=["game_id", "player_id"])
+    ok = inj[inj.status.isin(["Questionable", "Probable", "Available"]) & inj.player_id.notna()]
+    back = set(zip(props.game_id, props.player_id.astype(int))) | set(zip(ok.game_id, ok.player_id.astype(int)))
+    rows = []
+    for day, today in bt_games.groupby("game_date"):
+        before = players[pdate < day]
+        team_of = team_players(games, before, today).set_index(["game_id", "player_id"]).team_id
+        extra = {(int(team_of[k]), k[1]) for k in back if k in team_of.index}
+        rows.append(roster_rows(games, before, today, extra))
+    roster = pd.concat(rows, ignore_index=True)
+    out = inj[inj.status.isin(injuries.RULED_OUT) & inj.player_id.notna()]
+    ruled = set(zip(out.game_id, out.player_id.astype(int)))
+    keep = [(g, p) not in ruled for g, p in zip(roster.game_id, roster.player_id)]
+    log.info("report availability: %d roster rows, %d ruled out by the report", len(roster), len(roster) - sum(keep))
+    return roster[keep].reset_index(drop=True)
 
 
 def two_sided_lines(odds: pd.DataFrame) -> pd.DataFrame:

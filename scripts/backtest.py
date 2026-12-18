@@ -21,7 +21,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_model import backtest as B  # noqa: E402
-from nba_model import config, features, minutes, odds_api, pricing, ratings, sim, stats  # noqa: E402
+from nba_model import config, features, live, minutes, odds_api, pricing, ratings, sim, stats  # noqa: E402
 
 IN_DIR = config.DATA_DIR / "intermediate"
 OUT_DIR = config.BACKTEST_DIR
@@ -50,6 +50,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--season", default=config.BACKTEST_SEASON)
     ap.add_argument("--sims", type=int, default=sim.N_SIMS)
+    ap.add_argument("--injuries", choices=["report", "box"], default="report",
+                    help="report: the official injury report at decision time (DECISIONS 72); "
+                         "box: who appeared in the box score (hindsight, the first runs)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     t0 = time.time()
@@ -74,9 +77,17 @@ def main() -> int:
     close = B.at_snapshot(lines, tips, max_before=pd.Timedelta(minutes=60))
     log.info("decision lines %d, closing lines %d", len(dec), len(close))
 
+    # ---- availability at decision time
+    miss = features.missing_rotation(games, players)
+    if args.injuries == "report":
+        inj = pd.read_parquet(IN_DIR / f"injury_reports_{args.season}.parquet")
+        avail = live.report_availability(games, players, bt_games, dec, inj)
+        miss_bt = features.missing_rotation(games, players, available=avail[["game_id", "player_id"]])
+        miss_bt = miss_bt[miss_bt.game_id.isin(bt_games.game_id)]
+        miss = pd.concat([miss[~miss.game_id.isin(bt_games.game_id)], miss_bt], ignore_index=True)
+
     # ---- games: ratings each day on earlier games, second stage trained on training seasons
     _, preds = ratings.walk_forward(games, team)
-    miss = features.missing_rotation(games, players)
     gi = sim.game_inputs(preds, games, tf, miss)
     gi["season"] = gi.game_id.map(season_of)
     gm = sim.GameModel().fit(gi[gi.season.isin(config.TRAIN_SEASONS[1:])])
@@ -101,7 +112,11 @@ def main() -> int:
     log.info("prop calibration: %s", {m: (round(c.a, 3), round(c.b, 3)) for m, c in cals.items()})
     train = d[seas.isin(config.TRAIN_SEASONS)]
     mm, sm = minutes.MinutesModel().fit(train), stats.StatModel().fit(train)
-    full = d[seas == args.season].copy()
+    if args.injuries == "report":
+        full = minutes.build_dataset(games, team, players, tf, features.player_features(games, players, rows=avail),
+                                     missing=miss_bt)
+    else:
+        full = d[seas == args.season].copy()
     full["cond"] = mm.predict_if_played(full)                   # team scaling on the full roster
     pmeans = pricing.player_means(full, mm, sm)
     pmeans.to_parquet(OUT_DIR / f"player_means_{args.season}.parquet", index=False)
@@ -236,6 +251,19 @@ def main() -> int:
                      "model_plus_market": ll(h2.p_blend[k].values, h2.y[k].values)})
     cmp2 = pd.DataFrame(cmp2)
     cmp2.to_csv(OUT_DIR / f"log_loss_v2_{args.season}.csv", index=False)
+    # calibration per market of the combined probability (the one shown and flagged) and of the
+    # no-vig market price, both sides of each line, by predicted bucket
+    both = pd.concat([pd.DataFrame({"market": h2.market, "p": h2.p_blend, "mkt": h2.mkt_a, "y": h2.y}),
+                      pd.DataFrame({"market": h2.market, "p": 1 - h2.p_blend, "mkt": 1 - h2.mkt_a, "y": 1 - h2.y})])
+    edges = [0, .3, .4, .45, .5, .55, .6, .7, 1]
+    cal2 = []
+    for col, name in (("p", "model_plus_market"), ("mkt", "market_price")):
+        b = both.assign(bucket=pd.cut(both[col], edges, include_lowest=True))
+        t = b.groupby(["market", "bucket"], observed=True).agg(n=("y", "size"), predicted=(col, "mean"),
+                                                               actual=("y", "mean")).reset_index()
+        cal2.append(t.assign(probability=name))
+    cal2 = pd.concat(cal2, ignore_index=True)
+    cal2.to_csv(OUT_DIR / f"calibration_v2_{args.season}.csv", index=False)
     dfs_tab2 = dfs_table(c2)
     dfs_tab2.to_csv(OUT_DIR / f"dfs_picks_v2_{args.season}.csv", index=False)
 
@@ -272,7 +300,7 @@ def main() -> int:
     print(calib_tab.round(3).to_string(index=False))
     print("\n== PrizePicks / Underdog: model side at the standard line")
     print(dfs_tab.round(3).to_string(index=False))
-    meta = {"season": args.season, "sims": args.sims, "games": int(len(bt_games)),
+    meta = {"season": args.season, "sims": args.sims, "games": int(len(bt_games)), "injuries": args.injuries,
             "second_stage_margin": dict(zip(["const"] + sim.ADJ_INPUTS, map(float, gm.coef_margin))),
             "prop_calibration": {m: [c.a, c.b] for m, c in cals.items()}, "runtime_s": round(time.time() - t0)}
     (OUT_DIR / f"meta_{args.season}.json").write_text(json.dumps(meta, indent=2))

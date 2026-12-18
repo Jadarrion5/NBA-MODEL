@@ -17,7 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_model import backtest as B, config  # noqa: E402
 
 BT = config.BACKTEST_DIR
-NAMES = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total",
+NAMES = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "home_win": "Home win",
+         "player_rebounds": "Rebounds", "player_assists": "Assists", "player_threes": "Threes",
+         "player_steals": "Steals", "player_blocks": "Blocks", "player_blocks_steals": "Blocks + steals",
+         "player_points_rebounds": "Pts + reb", "player_points_assists": "Pts + ast",
+         "player_rebounds_assists": "Reb + ast",
          "props:player_points": "Points", "props:player_points_rebounds_assists": "PRA",
          "player_points": "Points", "player_points_rebounds_assists": "PRA"}
 BOOK_NAMES = {"novig": "Novig", "kalshi": "Kalshi", "courtside": "Courtside", "pinnacle": "Pinnacle",
@@ -67,6 +71,81 @@ def by_month(plays: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
                          "ROI": t.roi.map(pct), "Avg CLV": t.clv.map(pct)})
 
 
+def bucket_label(b: str) -> str:
+    lo, hi = b.strip("([]").split(",")
+    return f"{100 * max(float(lo), 0):.0f} to {100 * float(hi):.0f}%"
+
+
+def calibration_tables(cal2: pd.DataFrame) -> str:
+    """Per market: the combined probability (what the dashboard shows) and the no-vig market
+    price, by predicted bucket, against how often that side actually won."""
+    parts = []
+    for m in [m for m in NAMES if m in set(cal2.market)]:
+        c = cal2[cal2.market == m]
+        a, b = c[c.probability == "model_plus_market"], c[c.probability == "market_price"]
+        t = a.merge(b, on="bucket", how="outer", suffixes=("", "_m")).sort_values("bucket")
+        tab = pd.DataFrame({"Predicted": t.bucket.map(bucket_label), "Lines": t.n.fillna(0).astype(int),
+                            "Combined said": t.predicted.map(plain_pct), "Actually won": t.actual.map(plain_pct),
+                            "Market lines": t.n_m.fillna(0).astype(int), "Market said": t.predicted_m.map(plain_pct),
+                            "Won (market buckets)": t.actual_m.map(plain_pct)})
+        parts.append(f"**{NAMES[m]}**\n\n{md(tab)}")
+    return "\n\n".join(parts)
+
+
+def before_after(before: dict, after: dict) -> pd.DataFrame:
+    rows = []
+    for name, label in [("client_platforms", "Your platforms"), ("all_priced_books", "All priced books")]:
+        for when, plays in (("Box score (hindsight)", before[name]), ("Injury report at decision time", after[name])):
+            p = plays[(plays.ev >= B.EV_THRESHOLD) & (plays.result != "void") & plays.group.str.startswith("props")]
+            rows.append({"Prices": label, "Who plays": when, "Prop plays": len(p),
+                         "Units won": f"{p.profit.sum():+.1f}", "ROI": pct(p.profit.mean()),
+                         "Avg CLV": pct(p.clv.mean()), "Beat close": plain_pct((p.clv.dropna() > 0).mean(), 0)})
+    return pd.DataFrame(rows)
+
+
+def holdout_section(h: dict, cal: pd.DataFrame) -> str:
+    hw = h["home_win"]
+    props = pd.DataFrame([{"Market": NAMES.get(m, m), "Lines": v["lines"], "Over hit": plain_pct(v["over_hit"]),
+                           "Model P(over)": plain_pct(v["mean_p_over"]), "Log loss": f"{v['log_loss']:.4f}",
+                           "Hit-rate only": f"{v['hit_rate_log_loss']:.4f}"} for m, v in h["props"].items()])
+    mae = pd.DataFrame([{"Stat": {"pts": "Points", "reb": "Rebounds", "ast": "Assists"}[k],
+                         "Model error": f"{v['model']:.2f}", "Last-10 average error": f"{v['last10_average']:.2f}"}
+                        for k, v in h["stat_mae"].items()] +
+                       [{"Stat": "Minutes", "Model error": f"{h['minutes_mae']['model']:.2f}",
+                         "Last-10 average error": f"{h['minutes_mae']['last10_average']:.2f}"}])
+    cal_parts = []
+    for m in ["home_win", "player_points", "player_points_rebounds_assists", "player_rebounds", "player_assists",
+              "player_threes"]:
+        c = cal[cal.market == m]
+        cal_parts.append(f"**{NAMES.get(m, m)}**\n\n" + md(pd.DataFrame({
+            "Predicted": c.bucket.map(bucket_label), "Lines": c.n, "Model said": c.predicted.map(plain_pct),
+            "Actually hit": c.actual.map(plain_pct)})))
+    return f"""## Untouched check: the {h['season']} season so far
+
+The model the dashboard uses, frozen on {h['fit_seasons'][0]} to {h['fit_seasons'][-1]}, checked on
+{h['games']} {h['season']} games ({h['first']} to {h['last']}) that no training, tuning or weight fit
+has seen. Who plays comes from the official injury report at 10:55 AM ET. No odds are stored for
+this season (they would cost about 24,000 Odds API credits), so this checks accuracy and
+calibration only; ROI and CLV against the market on {h['season']} come from the live Tracker.
+
+Home win: log loss {hw['log_loss']:.4f} (baseline {hw['baseline_log_loss']:.4f}, the home team at its
+usual win rate), Brier {hw['brier']:.4f} (baseline {hw['baseline_brier']:.4f}), winner picked
+{plain_pct(hw['accuracy'])}. Average miss: margin {h['margin_mae']:.1f} points, total {h['total_mae']:.1f} points.
+
+Props: each rotation player who played gets a line at his recent average, priced by the live
+code with the per-market calibration (model alone, no market).
+
+{md(props)}
+
+Average error per player-game, against simply using his last-10 average:
+
+{md(mae)}
+
+Calibration (when the model said a given chance, how often it hit):
+
+{chr(10).join(p + chr(10) for p in cal_parts)}"""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--season", default=config.BACKTEST_SEASON)
@@ -79,6 +158,12 @@ def main() -> int:
     ll = pd.read_csv(BT / f"log_loss_v2_{s}.csv")
     cal = pd.read_csv(BT / f"calibration_{s}.csv")
     dfs2 = pd.read_csv(BT / f"dfs_picks_v2_{s}.csv")
+    cal2 = pd.read_csv(BT / f"calibration_v2_{s}.csv")
+    old = BT / "box_injuries"
+    before = {n: pd.read_parquet(old / f"plays_v2_{n}_{s}.parquet") for n in ["client_platforms", "all_priced_books"]}
+    hfile = BT / f"holdout_{config.LIVE_SEASON}.json"
+    holdout = (holdout_section(json.loads(hfile.read_text()), pd.read_csv(BT / f"holdout_{config.LIVE_SEASON}_calibration.csv"))
+               if hfile.exists() else "")
 
     ll_t = pd.DataFrame({"Market": ll.market.map(NAMES), "Lines": ll.lines,
                          "Model alone": ll.model.map("{:.4f}".format),
@@ -111,33 +196,43 @@ def main() -> int:
     prop_roi = {g: d.profit.mean() for g, d in pb.groupby("group")}
     all_roi, all_half = pb.profit.mean(), 1.96 * pb.profit.std(ddof=1) / np.sqrt(len(pb))
     hi_rate = hi.hits / hi.picks
+    v1p = v1["all_priced_books"]
+    v1p = v1p[(v1p.ev >= B.EV_THRESHOLD) & (v1p.result != "void")]
+    v1_roi, v1_ev = v1p.profit.mean(), v1p.ev.mean()
+    mlp = v2["client_platforms"]
+    ml_price = mlp[(mlp.ev >= B.EV_THRESHOLD) & (mlp.group == "h2h")].price.mean()
+    ob = before["all_priced_books"]
+    old_roi = ob[(ob.ev >= B.EV_THRESHOLD) & (ob.result != "void") & ob.group.str.startswith("props")].profit.mean()
 
     out = f"""# Backtest report: NBA {s} season
 
 Every number below comes from a walk-forward test on the {s} season, which the
 models never trained on. Each game was predicted using only information available
-before it, priced against real odds captured about 8.6 hours before tip-off, and
-graded against the final box score. {meta['games']:,} games, {meta['sims']:,}
+before it, including who was ruled out on the official injury report at that time,
+priced against real odds captured about 8.6 hours before tip-off, and graded
+against the final box score. {meta['games']:,} games, {meta['sims']:,}
 simulations per game.
 
 ## Summary
 
-- **Player props show a small edge when the model is combined with the market.**
-  The combined probability was more accurate than the market price alone for
-  points and PRA, and its prop plays made {pct(all_roi)} per play together
-  ({len(pb):,} plays at the best price across the priced books; points
-  {pct(prop_roi.get("props:player_points"))}, PRA {pct(prop_roi.get("props:player_points_rebounds_assists"))} on their own, a split that moves a lot
-  with small model changes). One season is not enough to rule out luck (95%
-  range {pct(all_roi - all_half)} to {pct(all_roi + all_half)}), so start with small stakes and track it.
-- **PrizePicks and Underdog are the clearest result.** When the combined
-  probability was 55% or more, the model's side hit {plain_pct(hi_rate.min())} to {plain_pct(hi_rate.max())}, above the
-  54.2% break-even of flex entries. Much of this comes from catching their fixed
-  line after the sharp books have moved, so it depends on fresh odds data.
-- **Game lines (moneyline, spread, total) show no edge.** The market price is
-  more accurate than the model, combined or not, and those plays lost money. The
-  dashboard will show game-line numbers as information, not as plays.
-- **Closing line value** (whether the price moved your way before tip-off) is
-  shown for every group. It is the fastest early check of whether an edge is real.
+- **With the injury report as it stood at decision time, player props show no
+  clear edge.** Prop plays made {pct(all_roi)} per play ({len(pb):,} plays at the
+  best price across the priced books; points {pct(prop_roi.get("props:player_points"))}, PRA
+  {pct(prop_roi.get("props:player_points_rebounds_assists"))}), 95% range {pct(all_roi - all_half)} to {pct(all_roi + all_half)}. Average closing line value
+  {pct(pb.clv.mean(), 2)}, beat the close {plain_pct((pb.clv.dropna() > 0).mean(), 0)}. The combined probability is about as accurate
+  as the market price, not clearly better.
+- **The first version of this report was too optimistic.** It treated players
+  missing from the box score as known to be out, which includes late scratches
+  nobody knew about at the morning price. That hindsight made props look like
+  {pct(old_roi)} per play and PrizePicks and Underdog picks at 55%+ hit 57 to 59%.
+  The table below shows both side by side.
+- **PrizePicks and Underdog picks at 55% or more hit {plain_pct(hi_rate.min())} to {plain_pct(hi_rate.max())},**
+  close to the 54.2% break-even of flex entries: no clear edge either.
+- **Game lines (moneyline, spread, total) show no edge,** as before. The market
+  price is more accurate than the model, combined or not.
+- **The {config.LIVE_SEASON} check** (below) tests the model the dashboard uses on games
+  it has never seen, for accuracy and calibration. Results against live prices on
+  {config.LIVE_SEASON} come from the Tracker, with closing line value as the early signal.
 
 ## How the test was run
 
@@ -153,13 +248,29 @@ simulations per game.
 - A play: expected value of at least {B.EV_THRESHOLD:.0%} at the best price on the
   chosen platforms, 1 unit each. Pushes return the stake. Props for players who
   did not play are void.
-- Injuries: the official injury report archive was not used. Players who were
-  inactive for a game (not in the box score) are treated as out, which assumes
-  the late injury news was known at decision time.
+- Injuries: the official NBA injury report published just before each decision
+  price (at least 10 minutes earlier; reports came out hourly until late December
+  2025 and every 15 minutes since). Players
+  listed Out or Doubtful are left out and their minutes go to teammates; everyone
+  else on the roster plays. Rosters come from box scores dated before the day only.
+  A late scratch after that report is not known, exactly as it would not be live,
+  and his props are void. Games priced a day or more before tip-off (mostly
+  playoffs and games added late) have nobody ruled out, since no report covered
+  them yet. The first version of this report used who appeared in
+  the box score instead, which knew late scratches in hindsight; both are compared
+  below.
 - Two versions are shown. Version 1 was the rule set fixed before the test.
   After it showed the model alone overstated its edge, version 2 combined the
   model with the market price, with the weights learned month by month from
   earlier months only. Both are reported so nothing is hidden.
+
+## Injuries at decision time against hindsight
+
+Prop plays at EV {B.EV_THRESHOLD:.0%} or more, version 2. The first row of each pair is the
+first version of this report (who plays from the box score, which knows late scratches),
+the second is this one (the official report at decision time).
+
+{md(before_after(before, v2))}
 
 ## Accuracy: model, market and combined
 
@@ -169,7 +280,8 @@ no-vig probability, from Pinnacle where available.
 {md(ll_t)}
 
 The model alone is less accurate than the market everywhere. Combined with the
-market, it improves on the market for both prop markets, and does not for game lines.
+market, it matches the market on points and PRA (differences in the fourth
+decimal) and is worse on game lines.
 
 Brier score, model alone against the market (lower is better):
 
@@ -180,6 +292,14 @@ chance, how often the home team won.
 
 {md(cal_t)}
 
+## Calibration by market
+
+When the combined probability (the number on the dashboard) gave a side a given chance,
+how often that side won, next to the same check for the no-vig market price. Each line
+counts twice, once for each side. Game lines and props, version 2, walk-forward.
+
+{calibration_tables(cal2)}
+
 ## Results: version 2 (model + market), your platforms
 
 Novig and Kalshi (Courtside is not in the historical odds data; Kalshi has no
@@ -187,7 +307,7 @@ player props in it).
 
 {md(play_table(v2['client_platforms']))}
 
-Moneyline note: these plays are mostly underdogs (average price about 4.8). Their
+Moneyline note: these plays are mostly underdogs (average price about {ml_price:.1f}). Their
 closing line value looks positive, but the standard way of removing the margin
 overstates underdogs' chances, so it flatters these plays. The loss is the
 better guide here.
@@ -209,9 +329,9 @@ Best price across all priced books.
 
 {md(play_table(v1['all_priced_books']))}
 
-The model alone made a small profit (+1.2% per play) on many more plays, but
-its closing line value was negative and it claimed edges of 14% and more on
-average, far above what it delivered. That gap is why version 2 combines it with
+The model alone made {pct(v1_roi)} per play on many more plays, its closing line
+value was negative, and it claimed edges of {plain_pct(v1_ev, 0)} on average, far above what it
+delivered. That gap is why version 2 combines it with
 the market: fewer plays, each with a realistic edge estimate.
 
 ## PrizePicks and Underdog
@@ -229,13 +349,18 @@ All picks by model probability:
 
 {md(dfs_t)}
 
+{holdout}
+
 ## What this means for using the model
 
-1. Focus on player props, and on PrizePicks and Underdog picks at 55% or more.
-   Use the combined probability, not the model alone.
-2. Treat game-line numbers as information only for now.
-3. Track closing line value from day one. If props keep beating the close, the
-   edge is real; if not, the dashboard will show it quickly.
+1. Treat the projections and fair odds as a strong reference, not as a proven
+   edge over the market. On {s}, the model plus market matched the market
+   price; it did not beat it once late injury news was taken out.
+2. The flagged plays on the dashboard are where the combined number differs most
+   from the price. Track them with small or paper stakes, and judge them by
+   closing line value on the Tracker: consistently beating the close is the
+   sign of a real edge.
+3. Game-line numbers are information only.
 4. Points and PRA were tested here. The other prop markets use the same model,
    but have not been backtested against real prices.
 

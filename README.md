@@ -50,8 +50,10 @@ On iPhone: open it in Safari, tap **Share**, then **Add to Home Screen**.
 
 How to read a prop:
 
-- **Probability** is the model combined with the market price, which tested better
-  than either one alone (report, section "Accuracy").
+- **Probability** is the model combined with the market price. In the backtest it
+  was as accurate as the market price on points and PRA and better than the model
+  alone (report, section "Accuracy"). It is not proven to beat the market, so judge
+  the flags by CLV on the Tracker.
 - **Model alone** and **market no-vig** are shown next to it, so you can see where
   they disagree.
 - **EV** is the expected return per unit at the listed price. Flagged means EV of
@@ -66,7 +68,10 @@ How to read a prop:
   Beating the close regularly is the best early sign that an edge is real.
 
 The backtest on the 2025-26 season is in `reports/backtest_2025-26.md`: ROI, CLV,
-hit rates by market, calibration and the PrizePicks and Underdog results.
+hit rates by market, calibration for every market, the PrizePicks and Underdog
+results, and an untouched check on the 2026-27 games played so far. Who plays in
+the backtest comes from the official injury report published before each price,
+so late scratches are not known in hindsight (`scripts/pull_injury_reports.py`).
 
 ---
 
@@ -163,7 +168,7 @@ To check the schedule itself, in the Supabase SQL Editor:
    before, so new games are always in.
 
 The backtest was chronological and out of sample: for each game the model only
-saw data from before it.
+saw data from before it, and only the injury report that was out at the time.
 
 ---
 
@@ -184,6 +189,9 @@ python scripts/serve_web.py                             # the dashboard at http:
 python scripts/build_history.py                         # download the game history to data/ (first time)
 python scripts/sync_history.py                          # count what would be uploaded to Supabase (dry run)
 python scripts/backtest.py                              # the 2025-26 backtest (needs the history and saved odds)
+python scripts/pull_injury_reports.py                   # official injury reports at each decision time (run before the backtest)
+python scripts/holdout_check.py                         # untouched check on the current season (accuracy, calibration)
+python scripts/backtest_report.py                       # rebuild reports/backtest_2025-26.md
 ```
 
 | Folder | Contents |

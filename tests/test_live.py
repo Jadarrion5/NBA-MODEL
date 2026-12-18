@@ -190,3 +190,21 @@ def test_settle_skips_final_games_without_box_scores():
     sb = FakeDb()
     run_live.settle_pending(sb, hist)
     assert sb.updates == []
+
+
+def test_report_availability_uses_only_earlier_box_scores():
+    """DECISIONS 72: the backtest roster at decision time. Out on the report: left off.
+    Questionable after a long absence: added back. A box score dated on or after the day
+    (here a trade to team 2 on game 12) is never used."""
+    g = _games(14)
+    rows = [(gid, 10, 1) for gid in g.game_id[:13]] + [(gid, 13, 1) for gid in g.game_id[:12]]
+    rows += [(gid, 11, 1) for gid in g.game_id[:2]]                   # long absence after game 1
+    rows += [(g.game_id.iloc[12], 14, 1)] + [(g.game_id.iloc[13], 14, 2)]   # moves to team 2 on day 13
+    rows += [(gid, 14, 1) for gid in g.game_id[:12]]
+    ps = pd.DataFrame(rows, columns=["game_id", "player_id", "team_id"])
+    day = g.iloc[[12]]
+    inj = pd.DataFrame({"game_id": [day.game_id.iloc[0]] * 2, "player_id": [13, 11],
+                        "status": ["Out", "Questionable"]})
+    a = live.report_availability(g, ps, day, None, inj)
+    assert set(a.player_id) == {10, 11, 14}                           # 13 out, 11 back, 14 still team 1
+    assert set(a[a.player_id == 14].team_id) == {1}

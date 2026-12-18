@@ -1,25 +1,25 @@
 {
   "blend": {
     "player_points": [
-      0.2583,
-      0.9106,
-      -0.0011
+      0.1237,
+      1.0339,
+      0.0043
     ],
     "player_points_rebounds_assists": [
-      0.2089,
-      0.9734,
-      -0.0304
+      0.1196,
+      1.1074,
+      -0.0212
     ],
     "spreads": [
-      0.2597,
-      0.662,
-      0.0732
+      0.2129,
+      0.6955,
+      0.068
     ],
     "totals": [
-      0.2231,
-      0.5968,
-      -0.0315
+      0.2063,
+      0.6171,
+      -0.028
     ]
   },
-  "fitted_on": "2025-26 backtest, 44,569 lines with results"
+  "fitted_on": "2025-26 backtest, 44,434 lines with results"
 }
