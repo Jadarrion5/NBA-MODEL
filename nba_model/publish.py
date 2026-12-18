@@ -9,7 +9,9 @@ markets the backtest tested (those with fitted model + market weights: points an
 Untested markets are shown with their numbers but never flagged: there the combined
 probability is the market alone, so a flag would only mean one platform's price is off
 the other books' average, which was never tested. Game lines are shown as information
-and never flagged until the model beats the market there. PrizePicks and Underdog picks
+and never flagged until the model beats the market there. The platform's price must also
+be at least as good as the best price at the other priced books for the same line
+(DECISIONS 75); a line no other book has is judged on EV alone. PrizePicks and Underdog picks
 are flagged when the combined probability of the side is at least 55%, in the same
 tested markets; they carry no EV because those apps do not price each pick.
 """
@@ -74,9 +76,11 @@ def projection_rows(lines: pd.DataFrame, game_means: pd.DataFrame, player_means:
                 x.loc[x.index[props][k], "model_mean"] = stat_mean[k]
             x.loc[props, "model_sd"] = np.nan
         ok = props & (x.market.isin(tested) if tested is not None else True)
+        ref = B.best_reference_price(x, side)
+        good_price = ref.isna() | (x.market_price_decimal >= ref - 1e-9)
         x["flagged"] = ok & np.where(
             is_dfs, x.model_prob >= DFS_MIN_PROB,
-            x.bookmaker.isin(B.CLIENT_PRICED) & (x.ev >= B.EV_THRESHOLD))
+            x.bookmaker.isin(B.CLIENT_PRICED) & (x.ev >= B.EV_THRESHOLD) & good_price)
         rows.append(x)
     out = pd.concat(rows, ignore_index=True)
     out["player_id"] = out.player_id.where(out.player_id >= 0).astype("Int64")   # integer column, null for game lines

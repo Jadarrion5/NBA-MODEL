@@ -45,7 +45,7 @@ On iPhone: open it in Safari, tap **Share**, then **Add to Home Screen**.
 | Props | Each prop with the model's projection, its probability, the no-vig market probability, the fair price and the EV at the listed price. Novig, Kalshi and Courtside by default; all priced books with the book filter |
 | Pick'em | PrizePicks and Underdog picks with the model's probability. Flagged at 55% or more, on points and PRA |
 | Games | Spread, total and moneyline: market line next to the model's line and probabilities. Shown for information only, never flagged (in the backtest the market was more accurate here, see the report) |
-| Tracker | The day's flagged props, logged once by the first full run of the day (11:15 AM ET), one per game, stat and player at the best price, with closing line, CLV and result. Running record, units, ROI and CLV |
+| Tracker | The day's flagged props, logged once by the first full run of the day (11:15 AM ET), one per game, stat and player at the best price, with closing line, CLV and result. Running record, units, ROI and CLV, overall and for each market |
 | How it works | A short version of this guide |
 
 How to read a prop:
@@ -61,6 +61,10 @@ How to read a prop:
   the backtest tested, and the only ones with fitted model + market weights. Other
   prop markets show all their numbers but are never flagged until they have
   weights (see `nba_model/live_params.json` below).
+- A flag also needs a price at least as good as the best of Pinnacle, DraftKings,
+  FanDuel, Caesars and Circa on the same line. On the 2025-26 backtest this moved
+  Novig props from beating the close 50% of the time to 55% (it was found on that
+  season, so watch it on the Tracker).
 - **Flagged** is the side the model likes at that price: the side on the card
   (for example Over 21.5). Prices can move after the run, so check it is still
   there.

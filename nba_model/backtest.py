@@ -90,6 +90,15 @@ def pick_plays(cand: pd.DataFrame, books: list[str], threshold: float = EV_THRES
     return x[x.ev >= threshold].reset_index(drop=True)
 
 
+def best_reference_price(lines: pd.DataFrame, side: str) -> pd.Series:
+    """Best price on `side` ("a" or "b") among the priced books that are not the client's
+    (Pinnacle, DraftKings, FanDuel, Caesars, Circa) for the same game, market, player and
+    line, aligned to `lines`. NaN when none of them has that line."""
+    ref = lines[lines.bookmaker.isin([b for b in PRICED_BOOKS if b not in CLIENT_PRICED])]
+    best = ref.groupby(KEY)[f"price_{side}"].max().rename("_ref").reset_index()
+    return pd.Series(lines[KEY].merge(best, on=KEY, how="left")._ref.values, index=lines.index)
+
+
 def grade(plays: pd.DataFrame, value: pd.Series) -> pd.DataFrame:
     """Result per play from `value` (aligned to plays): home margin for moneyline and
     spreads, total points for totals, the stat for props; NaN means void."""

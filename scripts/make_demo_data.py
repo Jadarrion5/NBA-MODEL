@@ -57,6 +57,14 @@ def main() -> int:
 
     plays = pd.read_parquet(BT / f"plays_v2_client_platforms_{args.season}.parquet")
     plays = plays[plays.group.str.startswith("props") & (plays.ev >= B.EV_THRESHOLD)]
+    # the live flag rule (DECISIONS 75): a price at least as good as the other priced books
+    lines = pd.read_parquet(BT / f"projections_v2_{args.season}.parquet")
+    ref = pd.Series(np.nan, index=plays.index)
+    for side in ("a", "b"):
+        best = lines.assign(_ref=B.best_reference_price(lines, side)).drop_duplicates(B.KEY).set_index(B.KEY)._ref
+        k = plays.side == side
+        ref[k] = best.reindex(pd.MultiIndex.from_frame(plays.loc[k, B.KEY])).values
+    plays = plays[ref.isna() | (plays.price >= ref - 1e-9)]
     pdate = plays.game_id.map(games.set_index("game_id").game_date)
     plays = plays[pdate <= day].copy()
     plays["game_date"] = pdate[pdate <= day].astype(str)

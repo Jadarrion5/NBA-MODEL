@@ -169,3 +169,24 @@ def test_select_pages_in_key_order():
     s2 = FakeSession([FakeResponse(200, [])])
     db.Supabase("https://x", "k", session=s2).select("model_runs", order="run_id.desc")
     assert s2.calls[0]["params"]["order"] == "run_id.desc"          # an explicit order wins
+
+
+def test_flag_needs_a_price_as_good_as_the_other_books():
+    """DECISIONS 75: same prop and line, judged per side against the best non-client price."""
+    games = pd.DataFrame({"game_id": ["0022600001"], "home_team_id": [1], "away_team_id": [2]})
+    _, pm = _sample_rows()
+    pm = pd.concat([pm.assign(player_id=i) for i in (1, 2, 3, 4)], ignore_index=True)
+    gm = pd.DataFrame({"game_id": ["0022600001"], "exp_home_pts": [112.0], "exp_away_pts": [108.0],
+                       "margin_sd": [12.0], "total_sd": [17.0]})
+    rows = [(1, 20.5, "novig", 2.00), (1, 20.5, "draftkings", 2.05), (1, 20.5, "fanduel", 1.95),   # worse than one book
+            (2, 20.5, "novig", 2.05), (2, 20.5, "draftkings", 2.05),                               # equal: fine
+            (3, 20.5, "novig", 2.00), (3, 21.5, "draftkings", 2.30),                               # other line: not compared
+            (4, 20.5, "novig", 2.00), (4, 20.5, "kalshi", 2.10)]                                   # client's own book: not a reference
+    lines = pd.DataFrame(rows, columns=["player_id", "line", "bookmaker", "price_a"]).assign(
+        game_id="0022600001", market="player_points", price_b=1.80, p_a=0.56, p_push=0.0, p_b=0.44, model_only_a=0.6)
+    lines.index = range(50, 50 + len(lines))                       # rows must line up whatever the index
+    out = publish.projection_rows(lines, gm, pm, games, {1: "H", 2: "A"}, tested={"player_points"})
+    over = out[(out.outcome == "Over")]
+    flagged = set(zip(over[over.flagged].player_id, over[over.flagged].bookmaker))
+    assert flagged == {(2, "novig"), (3, "novig"), (4, "novig"), (4, "kalshi")}
+    assert over[(over.player_id == 1) & (over.bookmaker == "novig")].ev.iloc[0] > 0.03   # still shown with its EV
