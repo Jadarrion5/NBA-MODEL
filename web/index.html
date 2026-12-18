@@ -341,11 +341,13 @@ footer{padding:28px 0 44px}
 <section id="v-track" hidden><div class="wrap">
   <h2>Tracker</h2>
   <p class="mute">Every flagged prop with the price at flag time, the fair closing price, closing line value (CLV) and the result. 1 unit each.</p>
+  <div class="ctl"><select id="t-period" aria-label="Period"><option value="all">All plays</option><option value="fwd">Forward test: from Dec 18</option><option value="pre">Before Dec 18</option></select></div>
+  <p class="mute" id="t-note"></p>
   <div class="kpis" id="t-kpis"></div>
   <h3 class="sub">By market</h3>
   <table class="stack"><thead><tr><th>Market</th><th>Settled</th><th>Record</th><th>Hit rate</th><th>Units</th><th>ROI</th><th>Avg CLV</th><th>Beat close</th></tr></thead><tbody id="t-markets"></tbody></table>
   <p class="mute">Settled is the sample size. Hit rate leaves out pushes. Small samples swing a lot, so give each market a few hundred plays.</p>
-  <h3 class="sub">All plays</h3>
+  <h3 class="sub">Plays</h3>
   <table class="stack"><thead><tr><th>Play</th><th>Date</th><th>Price</th><th>Prob</th><th>EV</th><th>Close</th><th>CLV</th><th>Result</th></tr></thead><tbody id="track"></tbody></table>
 </div></section>
 
@@ -592,21 +594,30 @@ function render() {
     return {s, rec: `${w}-${l}-${t}`, hit: w + l ? w / (w + l) : null, u, roi: s ? u / s : null,
             clv: c.length ? c.reduce((a, b) => a + b, 0) / c.length : null, beat: c.length ? c.filter(v => v > 0).length / c.length : null};
   };
-  const all_ = summary(D.plays), roi = all_.roi;
-  $('t-kpis').innerHTML = [[all_.s, 'settled plays'], [all_.rec, 'record (W-L-P)'], [(all_.u > 0 ? '+' : '') + all_.u.toFixed(1), 'units'], [sgn(roi), 'ROI'],
+  const FORWARD_FROM = '2026-12-18';      // rules and market weights fixed from this day's plays on (DECISIONS 77)
+  const roi = summary(D.plays).roi;
+  function drawTrack() {
+  const period = $('t-period').value;
+  const list = D.plays.filter(p => period === 'all' || (period === 'fwd') === (p.game_date >= FORWARD_FROM));
+  $('t-note').textContent = {all: '', fwd: 'Plays on games from December 18, 2026, when the flag rules and market weights were fixed.', pre: 'Plays logged before the flag rules and market weights were fixed.'}[period];
+  const all_ = summary(list);
+  $('t-kpis').innerHTML = [[all_.s, 'settled plays'], [all_.rec, 'record (W-L-P)'], [(all_.u > 0 ? '+' : '') + all_.u.toFixed(1), 'units'], [sgn(all_.roi), 'ROI'],
     [sgn(all_.clv), 'average CLV'], [pct(all_.beat, 0), 'beat the close']]
     .map(([v, l], i) => `<div class="kpi" style="${stg(i)}"><b>${v}</b><span>${l}</span></div>`).join('');
   const tone = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
   const mkRow = (name, list) => { const m = summary(list); return `<tr><td data-l="Market"><b>${esc(name)}</b></td><td data-l="Settled">${m.s}</td><td data-l="Record">${m.rec}</td>
     <td data-l="Hit rate">${m.hit == null ? '–' : pct(m.hit)}</td><td data-l="Units" class="${tone(m.u)}">${(m.u > 0 ? '+' : '') + m.u.toFixed(1)}</td><td data-l="ROI" class="${tone(m.roi)}">${sgn(m.roi)}</td>
     <td data-l="Avg CLV" class="${tone(m.clv)}">${m.clv == null ? '–' : sgn(m.clv)}</td><td data-l="Beat close">${m.beat == null ? '–' : pct(m.beat, 0)}</td></tr>`; };
-  const tracked = [...new Set(D.plays.map(p => p.market))].sort();
-  $('t-markets').innerHTML = tracked.map(m => mkRow(MKT[m] || m, D.plays.filter(p => p.market === m))).join('') + mkRow('All', D.plays);
+  const tracked = [...new Set(list.map(p => p.market))].sort();
+  $('t-markets').innerHTML = tracked.map(m => mkRow(MKT[m] || m, list.filter(p => p.market === m))).join('') + mkRow('All', list);
   const label = p => `${esc(P[p.player_id] || '')} ${esc(p.outcome)} ${num(p.point)} ${esc(MKT[p.market] || p.market)}`;
   const res = {hit: '<span class="pos">Hit</span>', miss: '<span class="neg">Miss</span>', push: 'Push', void: 'Void', pending: '<span class="mute">Pending</span>'};
-  $('track').innerHTML = D.plays.slice(0, 300).map((p, i) => `<tr style="${stg(i)}"><td data-l="Play">${label(p)}<br><span class="mute">${esc(BOOK[p.bookmaker] || p.bookmaker)}</span></td>
+  $('track').innerHTML = list.slice(0, 300).map((p, i) => `<tr style="${stg(i)}"><td data-l="Play">${label(p)}<br><span class="mute">${esc(BOOK[p.bookmaker] || p.bookmaker)}</span></td>
     <td data-l="Date">${esc(p.game_date || '')}</td><td data-l="Price">${am(p.price_taken_decimal)}</td><td data-l="Prob">${pct(p.model_prob)}</td>
-    <td data-l="EV">${sgn(p.ev)}</td><td data-l="Close">${p.closing_novig_prob ? am(1 / p.closing_novig_prob) : '–'}</td><td data-l="CLV" class="${+p.clv > 0 ? 'pos' : ''}">${p.clv == null ? '–' : sgn(p.clv)}</td><td data-l="Result">${res[p.result] || esc(p.result)}</td></tr>`).join('');
+    <td data-l="EV">${sgn(p.ev)}</td><td data-l="Close">${p.closing_novig_prob ? am(1 / p.closing_novig_prob) : '–'}</td><td data-l="CLV" class="${+p.clv > 0 ? 'pos' : ''}">${p.clv == null ? '–' : sgn(p.clv)}</td><td data-l="Result">${res[p.result] || esc(p.result)}</td></tr>`).join('') || '<tr><td colspan="8">No plays in this period yet.</td></tr>';
+  }
+  $('t-period').addEventListener('change', drawTrack);
+  drawTrack();
 
   // ----- scoreboard
   countUp($('k-games'), D.games.length);
