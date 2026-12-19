@@ -334,7 +334,7 @@ footer{padding:28px 0 44px}
 
 <section id="v-games" hidden><div class="wrap">
   <h2>Spreads, totals and moneylines</h2>
-  <p class="mute">Shown for information. In the 2025-26 backtest the market was more accurate than the model on game lines, so they are not flagged as plays.</p>
+  <p class="mute">Shown for information. In the 2025-26 backtest the market was more accurate than the model on game lines, so they are not flagged as plays. The Tracker keeps a separate record of how they do.</p>
   <div class="grid" id="games"></div>
 </div></section>
 
@@ -349,6 +349,11 @@ footer{padding:28px 0 44px}
   <p class="mute">Settled is the sample size. Hit rate leaves out pushes. Small samples swing a lot, so give each market a few hundred plays.</p>
   <h3 class="sub">Plays</h3>
   <table class="stack"><thead><tr><th>Play</th><th>Date</th><th>Price</th><th>Prob</th><th>EV</th><th>Close</th><th>CLV</th><th>Result</th></tr></thead><tbody id="track"></tbody></table>
+  <h2 style="margin-top:34px">Game lines</h2>
+  <p class="mute">Information only, kept apart from the flagged props above. Once a day, for each game, this logs the side the model on its own likes by 3% or more on spreads, totals and moneylines, at the best price on your platforms. In the 2025-26 backtest the market was more accurate than the model here, and over that full season these sides returned 0.0% on moneylines, -2.6% on spreads and -0.4% on totals, so none of the three showed an edge. The period picked above applies here too.</p>
+  <table class="stack"><thead><tr><th>Market</th><th>Settled</th><th>Record</th><th>Hit rate</th><th>Units</th><th>ROI</th><th>Avg CLV</th><th>Beat close</th></tr></thead><tbody id="gl-markets"></tbody></table>
+  <p class="mute">CLV is filled in only when a book still had the same number at the close.</p>
+  <table class="stack"><thead><tr><th>Line</th><th>Date</th><th>Price</th><th>Model</th><th>Close</th><th>CLV</th><th>Result</th></tr></thead><tbody id="gl-track"></tbody></table>
 </div></section>
 
 <section id="v-how" hidden><div class="wrap">
@@ -369,6 +374,7 @@ const PRICED = ['novig', 'kalshi', 'courtside', 'pinnacle', 'draftkings', 'fandu
 const DFS = ['prizepicks', 'underdog'];
 const BOOK = {novig:'Novig',kalshi:'Kalshi',courtside:'Courtside',pinnacle:'Pinnacle',draftkings:'DraftKings',fanduel:'FanDuel',williamhill_us:'Caesars',circasports:'Circa',prizepicks:'PrizePicks',underdog:'Underdog'};
 const MKT = {player_points:'Points',player_rebounds:'Rebounds',player_assists:'Assists',player_threes:'Threes',player_points_rebounds_assists:'PRA',player_points_rebounds:'Pts + reb',player_points_assists:'Pts + ast',player_rebounds_assists:'Reb + ast',player_steals:'Steals',player_blocks:'Blocks',player_blocks_steals:'Blk + stl'};
+const GAME_MKT = {spreads: 'Spreads', totals: 'Totals', h2h: 'Moneylines'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = (x, d = 1) => x == null || isNaN(x) ? '–' : (100 * x).toFixed(d) + '%';
@@ -476,8 +482,14 @@ async function loadLive() {
   for (let i = 0; i < pids.length; i += 300) chunks.push(pids.slice(i, i + 300));
   const players = (await Promise.all(chunks.map(c => all(o => sb.from('players').select('player_id,full_name', o)
     .in('player_id', c).order('player_id'))))).flat();
-  const gdate = Object.fromEntries(games.map(g => [g.game_id, g.game_date]));
-  plays.forEach(p => p.game_date = p.game_date || gdate[p.game_id] || (p.logged_at || '').slice(0, 10));
+  const tracked = [...new Set(plays.filter(p => GAME_MKT[p.market]).map(p => p.game_id))], tchunks = [];
+  for (let i = 0; i < tracked.length; i += 200) tchunks.push(tracked.slice(i, i + 200));
+  const past = (await Promise.all(tchunks.map(c => all(o => sb.from('games').select('game_id,game_date,home_team_id,away_team_id', o)
+    .in('game_id', c).order('game_id'))))).flat();
+  const byId = Object.fromEntries([...past, ...games].map(g => [g.game_id, g]));
+  plays.forEach(p => { const g = byId[p.game_id] || {};
+    p.game_date = p.game_date || g.game_date || (p.logged_at || '').slice(0, 10);
+    p.home_team_id = g.home_team_id; p.away_team_id = g.away_team_id; });
   return {run, teams, games, players, projections, player_projections: pp, plays};
 }
 
@@ -595,10 +607,12 @@ function render() {
             clv: c.length ? c.reduce((a, b) => a + b, 0) / c.length : null, beat: c.length ? c.filter(v => v > 0).length / c.length : null};
   };
   const FORWARD_FROM = '2026-12-18';      // rules and market weights fixed from this day's plays on (DECISIONS 77)
-  const roi = summary(D.plays).roi;
+  const propPlays = D.plays.filter(p => !GAME_MKT[p.market]), linePlays = D.plays.filter(p => GAME_MKT[p.market]);
+  const roi = summary(propPlays).roi;
   function drawTrack() {
   const period = $('t-period').value;
-  const list = D.plays.filter(p => period === 'all' || (period === 'fwd') === (p.game_date >= FORWARD_FROM));
+  const inPeriod = p => period === 'all' || (period === 'fwd') === (p.game_date >= FORWARD_FROM);
+  const list = propPlays.filter(inPeriod), lines = linePlays.filter(inPeriod);
   $('t-note').textContent = {all: '', fwd: 'Plays on games from December 18, 2026, when the flag rules and market weights were fixed.', pre: 'Plays logged before the flag rules and market weights were fixed.'}[period];
   const all_ = summary(list);
   $('t-kpis').innerHTML = [[all_.s, 'settled plays'], [all_.rec, 'record (W-L-P)'], [(all_.u > 0 ? '+' : '') + all_.u.toFixed(1), 'units'], [sgn(all_.roi), 'ROI'],
@@ -615,6 +629,13 @@ function render() {
   $('track').innerHTML = list.slice(0, 300).map((p, i) => `<tr style="${stg(i)}"><td data-l="Play">${label(p)}<br><span class="mute">${esc(BOOK[p.bookmaker] || p.bookmaker)}</span></td>
     <td data-l="Date">${esc(p.game_date || '')}</td><td data-l="Price">${am(p.price_taken_decimal)}</td><td data-l="Prob">${pct(p.model_prob)}</td>
     <td data-l="EV">${sgn(p.ev)}</td><td data-l="Close">${p.closing_novig_prob ? am(1 / p.closing_novig_prob) : '–'}</td><td data-l="CLV" class="${+p.clv > 0 ? 'pos' : ''}">${p.clv == null ? '–' : sgn(p.clv)}</td><td data-l="Result">${res[p.result] || esc(p.result)}</td></tr>`).join('') || '<tr><td colspan="8">No plays in this period yet.</td></tr>';
+  // game lines: never added to the numbers above, and no total across the three markets
+  $('gl-markets').innerHTML = Object.keys(GAME_MKT).map(m => mkRow(GAME_MKT[m], lines.filter(p => p.market === m))).join('');
+  const abbr = id => esc((T[id] || {}).abbreviation || '');
+  const side = p => p.market === 'totals' ? `${esc(p.outcome)} ${num(p.point)}` : `${esc(p.outcome)} ${p.market === 'spreads' ? line(p.point) : 'to win'}`;
+  $('gl-track').innerHTML = lines.slice(0, 300).map((p, i) => `<tr style="${stg(i)}"><td data-l="Line">${side(p)}<br><span class="mute">${abbr(p.away_team_id)} at ${abbr(p.home_team_id)} · ${esc(BOOK[p.bookmaker] || p.bookmaker)}</span></td>
+    <td data-l="Date">${esc(p.game_date || '')}</td><td data-l="Price">${am(p.price_taken_decimal)}</td><td data-l="Model">${pct(p.model_prob)}</td>
+    <td data-l="Close">${p.closing_novig_prob ? am(1 / p.closing_novig_prob) : '–'}</td><td data-l="CLV" class="${+p.clv > 0 ? 'pos' : ''}">${p.clv == null ? '–' : sgn(p.clv)}</td><td data-l="Result">${res[p.result] || esc(p.result)}</td></tr>`).join('') || '<tr><td colspan="7">No game lines in this period yet.</td></tr>';
   }
   $('t-period').addEventListener('change', drawTrack);
   drawTrack();
@@ -640,7 +661,7 @@ function render() {
     ['Simulate', '10,000 simulations per game and per player give win, cover, over and hit probabilities.'],
     ['Combine', 'The model is combined with the market price, weighted by how well each has predicted results. In the 2025-26 backtest, with only the injury news known at the time, this matched the market on props and trailed it on game lines.'],
     ['Price', 'The margin is removed from each price to get the fair (no-vig) probability, then EV is the combined probability against the price you can get.'],
-    ['Track', 'Flags cover points and PRA, the props the backtest tested. Each day the 11:15 AM ET run logs every flagged prop once, at its best price, then its closing line value and result, so you can see whether the flags beat the closing price over time.']];
+    ['Track', 'Flags cover points and PRA, the props the backtest tested. Each day the 11:15 AM ET run logs every flagged prop once, at its best price, then its closing line value and result, so you can see whether the flags beat the closing price over time. Game lines have their own record below it, for information.']];
   $('steps').innerHTML = steps.map((s, i) => `<div class="st" style="--i:${i * 3}"><i>${i + 1}</i><div><b>${s[0]}</b><p>${s[1]}</p></div></div>`).join('');
   $('foot').textContent = 'Projections are estimates, not guarantees. Add this page to your home screen from the browser share menu.';
 }

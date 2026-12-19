@@ -45,7 +45,7 @@ On iPhone: open it in Safari, tap **Share**, then **Add to Home Screen**.
 | Props | Each prop with the model's projection, its probability, the no-vig market probability, the fair price and the EV at the listed price. Novig, Kalshi and Courtside by default; all priced books with the book filter |
 | Pick'em | PrizePicks and Underdog picks with the model's probability. Flagged at 55% or more, on points and PRA |
 | Games | Spread, total and moneyline: market line next to the model's line and probabilities. Shown for information only, never flagged (in the backtest the market was more accurate here, see the report) |
-| Tracker | The day's flagged props, logged once by the first full run of the day (11:15 AM ET), one per game, stat and player at the best price, with closing line, CLV and result. Running record, units, ROI and CLV, overall and for each market. The period filter shows the forward test (games from Dec 18, 2026, when the flag rules and market weights were fixed) on its own |
+| Tracker | The day's flagged props, logged once by the first full run of the day (11:15 AM ET), one per game, stat and player at the best price, with closing line, CLV and result. Running record, units, ROI and CLV, overall and for each market. The period filter shows the forward test (games from Dec 18, 2026, when the flag rules and market weights were fixed) on its own. Game lines have a separate section: the side the model alone likes by 3% or more on each spread, total and moneyline, for information only and never added to the prop numbers |
 | How it works | A short version of this guide |
 
 How to read a prop:

@@ -26,7 +26,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nba_model import config, db, history, injuries, lineups, live, nba_web, odds_api, settle, store  # noqa: E402
+from nba_model import backtest as B  # noqa: E402
+from nba_model import config, db, history, injuries, lineups, live, nba_web, odds_api, publish, settle, store  # noqa: E402
 
 log = logging.getLogger("run_live")
 ET = "America/New_York"
@@ -215,8 +216,10 @@ def settle_pending(sb: db.Supabase, hist: dict) -> int:
         ids = sorted(pending.game_id.unique())
         snaps = pd.DataFrame(sb.select("odds_snapshots", game_id=in_list(ids)))
         tips = graded.set_index("game_id").tipoff_utc.reindex(ids)
+        names = {tid: name for name, tid in odds_api.odds_team_names(hist["teams"]).items()}
+        info = graded[graded.game_id.isin(ids)].assign(home_team=lambda d: d.home_team_id.map(names))
         box = hist["player_game_stats"][hist["player_game_stats"].game_id.isin(ids)]
-        for row in settle.settle(pending, box, snaps, tips).itertuples(index=False):
+        for row in settle.settle(pending, box, snaps, tips, games=info).itertuples(index=False):
             values = row._asdict()
             sb.update("plays", {k: v for k, v in values.items() if k != "id"}, id=values["id"])
         log.info("settled %d plays from %d games", len(pending), len(ids))
@@ -301,6 +304,25 @@ def tracked_plays(flagged: pd.DataFrame) -> pd.DataFrame:
     across platforms and lines, as the backtest's pick_plays."""
     p = flagged[~flagged.bookmaker.isin(["prizepicks", "underdog"])]
     return p.sort_values("ev", ascending=False).drop_duplicates(["game_id", "market", "player_id"])
+
+
+def tracked_game_lines(proj: pd.DataFrame) -> pd.DataFrame:
+    """Spreads, totals and moneylines for their own section of the Tracker (DECISIONS 78): one
+    side per game and market, the best EV on the client's priced platforms by the model's own
+    probability, kept at 3% or more. Information only: these are never flagged. The model alone
+    is used because the live moneyline probability is the market's (no fitted weight), so the
+    combined number would not measure the model there."""
+    g = proj[proj.market.isin(publish.GAME_MARKETS) & proj.bookmaker.isin(B.CLIENT_PRICED)].copy()
+    g["model_prob"] = g.model_only_prob
+    g["ev"] = B.ev(g.model_prob, g.push_prob, g.market_price_decimal)
+    g = g[g.ev >= B.EV_THRESHOLD]
+    return g.sort_values("ev", ascending=False, kind="stable").drop_duplicates(["game_id", "market"])
+
+
+def play_rows(plays: pd.DataFrame) -> pd.DataFrame:
+    return plays.rename(columns={"market_price_decimal": "price_taken_decimal"})[
+        ["game_id", "market", "outcome", "player_id", "point", "bookmaker", "price_taken_decimal",
+         "model_prob", "ev"]]
 
 
 def full_run_today(sb: db.Supabase, day) -> bool:
@@ -413,24 +435,25 @@ def main() -> int:
     # The Tracker logs the day's decision, as the backtest did: the first full run of the day
     # (11:15 ET, or the backup), one play per game, market and player at the best price on the
     # client's platforms. Later runs refresh the dashboard but log nothing (DECISIONS 68).
-    plays = tracked_plays(flagged)
+    # Game lines are logged at the same moment, for information (tracked_game_lines).
+    plays, gl_plays = tracked_plays(flagged), tracked_game_lines(proj)
     if args.mode != "full" or full_run_today(sb, day):
-        plays = plays.iloc[:0]
+        plays, gl_plays = plays.iloc[:0], gl_plays.iloc[:0]
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     run_id = sb.start_run("live", pd.Timestamp.now(tz="UTC"), model_version="v2", code_version=commit or None,
                           params={"sims": args.sims, "date": str(day.date()), "mode": args.mode})
     try:
         sb.upsert("projections", proj.assign(run_id=run_id), on_conflict=db.PROJECTION_KEY)
         sb.upsert("player_projections", pp.assign(run_id=run_id), on_conflict="run_id,game_id,player_id")
-        if len(plays):
-            sb.upsert("plays", plays.rename(columns={"market_price_decimal": "price_taken_decimal"})[
-                ["game_id", "market", "outcome", "player_id", "point", "bookmaker", "price_taken_decimal",
-                 "model_prob", "ev"]], on_conflict=db.PLAY_KEY, ignore_duplicates=True)   # first price stays
+        for p in (plays, gl_plays):
+            if len(p):
+                sb.upsert("plays", play_rows(p), on_conflict=db.PLAY_KEY, ignore_duplicates=True)   # first price stays
         sb.finish_run(run_id, "ok")
     except Exception as e:
         sb.finish_run(run_id, "failed", notes=str(e)[:500])
         raise
-    print(f"Written to Supabase: run {run_id}, {len(proj):,} projections, {len(plays)} plays logged")
+    print(f"Written to Supabase: run {run_id}, {len(proj):,} projections, {len(plays)} plays and "
+          f"{len(gl_plays)} game lines logged")
     return 0
 
 

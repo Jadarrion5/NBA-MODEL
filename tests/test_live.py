@@ -208,3 +208,28 @@ def test_report_availability_uses_only_earlier_box_scores():
     a = live.report_availability(g, ps, day, None, inj)
     assert set(a.player_id) == {10, 11, 14}                           # 13 out, 11 back, 14 still team 1
     assert set(a[a.player_id == 14].team_id) == {1}
+
+
+def test_tracked_game_lines_use_the_model_alone():
+    """DECISIONS 78: one side per game and market on the client's priced platforms, by the model's
+    own probability at 3% EV or more; props, other books and pick'em apps are left out."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_live
+
+    p = pd.DataFrame({
+        "game_id": ["g1"] * 7, "player_id": [None] * 6 + [7],
+        "market": ["spreads", "spreads", "spreads", "h2h", "h2h", "totals", "player_points"],
+        "outcome": ["A", "A", "B", "A", "A", "Over", "Over"],
+        "point": [4.5, 4.5, -4.5, np.nan, np.nan, 220.0, 20.5],
+        "bookmaker": ["novig", "kalshi", "novig", "pinnacle", "courtside", "novig", "novig"],
+        "model_prob": [0.5] * 7, "model_only_prob": [0.56, 0.56, 0.44, 0.60, 0.40, 0.48, 0.70],
+        "push_prob": [0, 0, 0, 0, 0, 0.04, 0], "market_price_decimal": [1.95, 2.00, 1.95, 2.5, 2.6, 2.08, 2.0],
+        "ev": [0.0] * 7, "flagged": [False] * 7})
+    t = run_live.tracked_game_lines(p).set_index("market")
+    assert set(t.index) == {"spreads", "h2h", "totals"}
+    assert t.loc["spreads", "bookmaker"] == "kalshi" and t.loc["spreads", "ev"] == pytest.approx(0.12)
+    assert t.loc["h2h", "bookmaker"] == "courtside" and t.loc["h2h", "ev"] == pytest.approx(0.04)
+    assert t.loc["totals", "ev"] == pytest.approx(0.48 * 2.08 + 0.04 - 1)
+    assert "g1" in set(run_live.play_rows(t.reset_index()).game_id)

@@ -81,9 +81,34 @@ def main() -> int:
                            plays.result.map({"win": "hit", "loss": "miss", "push": "push", "void": "void"})),
         "profit_units": np.where(pdate[plays.index] == day, np.nan, plays.profit)})
 
+    # game lines, for information (run_live.tracked_game_lines): the model alone at 3% or more
+    tips = pd.to_datetime(games.set_index("game_id").tipoff_utc, utc=True)
+    gl = lines[lines.market.isin(publish.GAME_MARKETS)]
+    gl = B.pick_plays(gl[gl.game_id.map(games.set_index("game_id").game_date) <= day], B.CLIENT_PRICED)
+    g = games.set_index("game_id").loc[gl.game_id]
+    home, away = g.home_team_id.map(names).values, g.away_team_id.map(names).values
+    hs, aws = g.home_score.astype(float).values, g.away_score.astype(float).values
+    gl = B.grade(gl, pd.Series(np.where(gl.market == "totals", hs + aws, hs - aws), index=gl.index))
+    odds = pd.read_parquet(IN / f"odds_snapshots_{args.season}.parquet")
+    close = B.at_snapshot(B.two_sided(odds[odds.market.isin(publish.GAME_MARKETS)]), tips,
+                          max_before=pd.Timedelta(minutes=60))
+    gl = B.add_clv(gl, close)
+    gday, total = g.game_date.values, (gl.market == "totals").values
+    shown = gday != day
+    a = (gl.side == "a").values
+    track_gl = pd.DataFrame({
+        "game_id": gl.game_id, "game_date": gday.astype(str), "market": gl.market,
+        "home_team_id": g.home_team_id.values, "away_team_id": g.away_team_id.values,
+        "outcome": np.where(total, np.where(a, "Over", "Under"), np.where(a, home, away)),
+        "point": np.where(gl.market == "h2h", np.nan, np.where((gl.market == "spreads") & ~a, -gl.line, gl.line)),
+        "bookmaker": gl.bookmaker, "price_taken_decimal": gl.price, "model_prob": gl.p_win, "ev": gl.ev,
+        "closing_novig_prob": gl.close_fair.where(shown), "clv": gl.clv.where(shown),
+        "result": np.where(shown, gl.result.map({"win": "hit", "loss": "miss", "push": "push", "void": "void"}), "pending"),
+        "profit_units": gl.profit.where(shown)}).sort_values("game_date", ascending=False, kind="stable")
+
     pids = set(rows.player_id.dropna().astype(int)) | set(pp.player_id) | set(track.player_id)
     data = {
-        "sample": f"Sample from the 2025-26 backtest: the {day} slate with real prices captured before tip-off, and the tracker holding every flagged prop of that season up to that day.",
+        "sample": f"Sample from the 2025-26 backtest: the {day} slate with real prices captured before tip-off, and the tracker holding every flagged prop of that season up to that day, with the game lines on their own below.",
         "run": {"run_id": 0, "finished_at": f"{day}T16:30:00Z", "data_cutoff": f"{day}T16:00:00Z"},
         "teams": records(teams[["team_id", "abbreviation", "city", "name"]]),
         "games": records(slate[["game_id", "game_date", "tipoff_utc", "home_team_id", "away_team_id"]]
@@ -91,12 +116,12 @@ def main() -> int:
         "players": records(people[people.player_id.isin(pids)][["player_id", "full_name"]]),
         "projections": records(rows.round(5)),
         "player_projections": records(pp),
-        "plays": records(track.round(5)),
+        "plays": records(track.round(5)) + records(track_gl.round(5)),
     }
     out = config.WEB_DIR / "demo-data.json"
     out.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     print(f"Wrote {out}: {len(slate)} games, {len(rows):,} projection rows, "
-          f"{int(rows.flagged.sum())} flagged, {len(track)} tracker plays, {out.stat().st_size / 1e6:.1f} MB")
+          f"{int(rows.flagged.sum())} flagged, {len(track)} tracker plays, {len(track_gl)} game lines, {out.stat().st_size / 1e6:.1f} MB")
     return 0
 
 
